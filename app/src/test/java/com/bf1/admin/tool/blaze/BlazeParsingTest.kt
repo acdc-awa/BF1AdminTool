@@ -78,8 +78,8 @@ class BlazeParsingTest {
 
     @Test
     fun protocolVersionExtractedFromGameInfo() {
-        val gameInfo = mapOf<String, Any?>("VSTR 1" to "3779779")
-        assertEquals("3779779", BlazeParsing.protocolVersionFrom(gameInfo))
+        val gameInfo = mapOf<String, Any?>("VSTR 1" to "5161504")
+        assertEquals("5161504", BlazeParsing.protocolVersionFrom(gameInfo))
         assertEquals("", BlazeParsing.protocolVersionFrom(null))
     }
 }

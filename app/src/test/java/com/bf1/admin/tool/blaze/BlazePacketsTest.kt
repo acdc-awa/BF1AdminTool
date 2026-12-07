@@ -17,7 +17,7 @@ class BlazePacketsTest {
         personaId = 1005613115321L,
         platformId = 1000861387047L,
         connectionGroup = listOf(30722L, 2L, 12L),
-        protocolVersion = "3779779",
+        protocolVersion = "5161504",
         role = "soldier",
         gent = gent
     )
@@ -28,7 +28,7 @@ class BlazePacketsTest {
         @Suppress("UNCHECKED_CAST")
         val cmgd = p["CMGD 3"] as Map<String, Any?>
         assertEquals(setOf("GGTY 0", "GVER 1", "PNET 62"), cmgd.keys)
-        assertEquals("3779779", cmgd["GVER 1"])
+        assertEquals("5161504", cmgd["GVER 1"])
         assertEquals(11295245190321L, p["GID  0"])
         assertEquals(1L, p["JMET 0"])
         assertEquals(255L, p["SLID 0"])

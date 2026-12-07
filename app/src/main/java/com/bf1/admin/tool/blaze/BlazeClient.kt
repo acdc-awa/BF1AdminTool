@@ -380,7 +380,7 @@ class BlazeClient(
         const val PARTICIPANT_SLOTS_FULL_ERRC = 1074003968L
 
         /** 默认协议版本（与 CardTool / Python DEFAULT_PROTOCOL_VERSION 一致）。 */
-        const val DEFAULT_PROTOCOL_VERSION = "3779779"
+        const val DEFAULT_PROTOCOL_VERSION = "5161504"
 
         /**
          * joinGame 报错后是否需要重建整个 Blaze 会话（对应 Python stay_forever 的

@@ -72,7 +72,7 @@ object BlazePackets {
         return mapOf(
             "CMGD 3" to mapOf(
                 "GGTY 0" to 0L,
-                "GVER 1" to protocolVersion.ifEmpty { "3779779" },
+                "GVER 1" to protocolVersion.ifEmpty { "5161504" },
                 "PNET 62" to mapOf("VALU 3" to NETWORK_INFO)
             ),
             "GID  0" to gameId,

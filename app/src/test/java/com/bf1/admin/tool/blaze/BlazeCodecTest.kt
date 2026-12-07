@@ -100,7 +100,7 @@ class BlazeCodecTest {
             mapOf(
                 "CMGD 3" to mapOf(
                     "GGTY 0" to 0L,
-                    "GVER 1" to "3779779",
+                    "GVER 1" to "5161504",
                     "PNET 62" to mapOf("VALU 3" to networkInfo)
                 ),
                 "GID  0" to 11295245190321L,
@@ -222,7 +222,7 @@ class BlazeCodecTest {
         val player = (pljd["PLDL 43"] as List<*>)[0] as Map<*, *>
         assertEquals("soldier", player["RLNM 1"])
         assertEquals(mapOf("latency" to "-1"), player["PLYA 511"])
-        assertEquals("3779779", (data["CMGD 3"] as Map<*, *>)["GVER 1"])
+        assertEquals("5161504", (data["CMGD 3"] as Map<*, *>)["GVER 1"])
     }
 
     /**
