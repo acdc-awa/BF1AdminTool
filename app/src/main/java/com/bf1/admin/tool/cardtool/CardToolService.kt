@@ -84,7 +84,7 @@ class CardToolService(
 
             log(config, onEvent, "手动锚定：查询服务器（getFullServerDetails）", isDebug = true)
             val rsp = api.getFullServerDetails(sessionId, config.gameId)
-            log(config, onEvent, "服务器: ${rsp.serverSettings.name} (serverId=${rsp.serverId})")
+            log(config, onEvent, "服务器: ${rsp.serverSettings.name} (serverId=${rsp.serverId})", isDebug = true)
 
             val adminIds = rsp.adminList.map { it.personaId }.toSet() + rsp.ownerPersonaId
             // 与自动卡服共用同一条会话建立路径：连接 → 登录 → 两件套上报（setClientState + updateNetworkInfo）
@@ -112,15 +112,16 @@ class CardToolService(
                     onEvent(Event.Finished(false, "手动锚定失败：进服失败 ${joinResult.reason}"))
                     return
                 }
-                log(config, onEvent, "手动锚定：进服成功，等待服务器状态稳定（2 秒）")
+                log(config, onEvent, "手动锚定：已进服，等待状态稳定...")
                 delay(2000)
 
                 val current = api.getServerDetails(sessionId, config.gameId)
+                log(config, onEvent, "当前图池: ${formatPoolBrief(current)}")
                 log(
                     config,
                     onEvent,
-                    "当前状态: ${current.slots.occupied}/${current.slots.soldierMax} " +
-                        "(${current.rotation.size}图) mapMode=${current.mapMode} guid=${current.guid}"
+                    "图池详情: mapMode=${current.mapMode} guid=${current.guid}",
+                    isDebug = true
                 )
                 if (current.guid.isEmpty()) {
                     onEvent(Event.Finished(false, "手动锚定失败：服务器 guid 为空"))
@@ -269,8 +270,9 @@ class CardToolService(
             if (login.personaId.toString() !in adminIds) {
                 throw IllegalStateException("该用户不是服务器管理员")
             }
-            log(config, onEvent, "管理员身份已确认: ${rsp.serverSettings.name}")
-            log(config, onEvent, "选定模式: ${config.modePrettyName} [${config.player}人]")
+            log(config, onEvent, "管理员身份已确认: ${rsp.serverSettings.name}", isDebug = true)
+            val minMapText = if (config.minMap > 0) "≥${config.minMap}图" else "不限图数"
+            log(config, onEvent, "开始卡服: ${config.modePrettyName} [${config.player}人, $minMapText]")
 
             // 1.5 预检服务端协议版本与在线人数（在预热和初始 RSP.updateServer 之前拦截，避免改坏异常服或打断正常对局）
             val precheck = runCatching { client.getFullGameData(gameId) }.getOrNull()
@@ -328,9 +330,10 @@ class CardToolService(
             while (true) {
                 currentCoroutineContext().ensureActive()
                 loopCount++
+                onEvent(Event.Phase("卡服中 #$loopCount"))
                 try {
                     if (socketDead || socket.isClosed) {
-                        log(config, onEvent, "[#$loopCount] Blaze 连接已断开，重建连接")
+                        log(config, onEvent, "[#$loopCount] 连接断开，正在重连...")
                         val re = reconnect(config, onEvent)
                         socket.close()
                         socket = re.socket
@@ -338,7 +341,8 @@ class CardToolService(
                         login = re.login
                         socketDead = false
                         initialGameData = null
-                        log(config, onEvent, "[#$loopCount] 重连成功: ${re.login.displayName} (personaId=${re.login.personaId})")
+                        log(config, onEvent, "[#$loopCount] 重连成功")
+                        log(config, onEvent, "[#$loopCount] 重连账号: ${re.login.displayName} (personaId=${re.login.personaId})", isDebug = true)
                     }
 
                     // 纯 Blaze 直连进服（对齐 bf1_direct_join_stay_forever.py）：
@@ -398,23 +402,24 @@ class CardToolService(
                     }
                     consecutiveJoinFailures = 0
                     consecutiveKicks = 0
-                    log(config, onEvent, "[#$loopCount] 进服成功")
+                    log(config, onEvent, "[#$loopCount] 进服成功", isDebug = true)
 
                     updateQuiet(payloadBase, "循环#$loopCount")
                     delay(2000)
 
                     val current = api.getServerDetails(sessionId, config.gameId)
-                    val firstMap = current.rotation.firstOrNull()?.mapPrettyName.orEmpty()
-                    val modesText = current.rotation.map { it.modePrettyName }.distinct().joinToString(" ")
+                    val poolBrief = formatPoolBrief(current, targetMinMap = config.minMap.takeIf { it > 0 })
+                    val mapsDesc = if (config.minMap > 0) "${current.rotation.size}/${config.minMap}" else "${current.rotation.size}(不限)"
                     log(
                         config,
                         onEvent,
-                        "[#$loopCount] 图池检查: ${current.slots.occupied}/${current.slots.soldierMax} $firstMap " +
-                            "(${current.rotation.size}图) $modesText | mapMode=${current.mapMode} guid=${current.guid}"
+                        "[#$loopCount] 图池详情: mapMode=${current.mapMode} (需要 $modeName) " +
+                            "maps=$mapsDesc guid=${current.guid}",
+                        isDebug = true
                     )
 
-                    if (current.mapMode == modeName && current.rotation.size >= config.minMap) {
-                        log(config, onEvent, "[#$loopCount] 地图符合条件，正在锚定")
+                    if (current.mapMode == modeName && config.isMapCountSatisfied(current.rotation.size)) {
+                        log(config, onEvent, "[#$loopCount] $poolBrief ✓ 正在锚定")
                         val pinned = buildPinnedRotation(current.rotation, config.mode)
                         log(config, onEvent, "[#$loopCount] 锚定轮换: ${pinned.size} 图，gameMode=${pinned.firstOrNull()?.get("gameMode")}", isDebug = true)
                         val anchorPayload = buildServerUpdatePayload(
@@ -448,12 +453,7 @@ class CardToolService(
                     }
 
                     // 条件不满足 → 离开重试（对齐原版顺序）
-                    log(
-                        config,
-                        onEvent,
-                        "[#$loopCount] 图池未就绪 (当前 mapMode=${current.mapMode}，需要 $modeName；" +
-                            "当前 ${current.rotation.size}/${config.minMap} 图)，离开重试"
-                    )
+                    log(config, onEvent, "[#$loopCount] $poolBrief")
                     runCatching { api.leaveGame(sessionId, config.gameId) }
                     delay(1000)
                     updateQuiet(payloadBase, "重试#$loopCount")
@@ -496,12 +496,12 @@ class CardToolService(
         onEvent: (Event) -> Unit
     ) {
         onEvent(Event.Phase("占位等待"))
-        log(config, onEvent, "[$tag] 锚定完成，请尽快进入服务器（持续占位中，等待服务端移出或手动停止）")
+        log(config, onEvent, "[$tag] 锚定完成，占位中，请尽快进服")
         val reas = client.waitUntilPlayerRemoved(gameId, personaId, maxWaitMs = 60_000)
         when {
-            reas != null -> log(config, onEvent, "[$tag] 占位结束：已被服务端移出 (${BlazeParsing.describeRemovedReason(reas)})")
-            socket.isClosed -> log(config, onEvent, "[$tag] 占位结束：Blaze 连接已断开")
-            else -> log(config, onEvent, "[$tag] 占位等待已达 60 秒上限，主动断开连接")
+            reas != null -> log(config, onEvent, "[$tag] 占位结束：已被移出 (${BlazeParsing.describeRemovedReason(reas)})")
+            socket.isClosed -> log(config, onEvent, "[$tag] 占位结束：连接已断开")
+            else -> log(config, onEvent, "[$tag] 占位超时 (60s)，主动断开")
         }
     }
 
@@ -521,10 +521,13 @@ class CardToolService(
         if (primeGid.isEmpty() || primeGid == config.gameId) return false
         val g = primeGid.toLongOrNull() ?: return false
         var dead = false
+        onEvent(Event.Phase("预热中 (0/${config.primeRounds})"))
+        log(config, onEvent, "预热暖服 $primeGid (${config.primeRounds}次)")
         log(
             config,
             onEvent,
-            "预热阶段开始：暖服 $primeGid 共 ${config.primeRounds} 次，每次停留 ${config.primeStaySeconds} 秒"
+            "预热参数：暖服 $primeGid 共 ${config.primeRounds} 次，每次停留 ${config.primeStaySeconds} 秒",
+            isDebug = true
         )
         for (round in 1..config.primeRounds) {
             currentCoroutineContext().ensureActive()
@@ -532,7 +535,8 @@ class CardToolService(
                 dead = true
                 break
             }
-            log(config, onEvent, "进服进度 ($round/${config.primeRounds}) 直连进暖服 $primeGid")
+            onEvent(Event.Phase("预热中 ($round/${config.primeRounds})"))
+            log(config, onEvent, "预热 ($round/${config.primeRounds}) 直连进暖服 $primeGid", isDebug = true)
             val r = try {
                 client.joinGame(
                     gameId = g,
@@ -564,7 +568,7 @@ class CardToolService(
             log(config, onEvent, "预热已离开暖服 $primeGid", isDebug = true)
             delay(1500)
         }
-        log(config, onEvent, "预热阶段完成")
+        log(config, onEvent, "预热完成")
         return dead || socket.isClosed
     }
 
@@ -666,7 +670,7 @@ class CardToolService(
         onEvent(Event.Phase("初始化亚眠图池"))
         val initial = runCatching { api.getServerDetails(sessionId, config.gameId) }.getOrNull()
         if (initial != null && isAmiensConquestRotation(initial)) {
-            log(config, onEvent, "当前已是亚眠（征服）图池，跳过初始化")
+            log(config, onEvent, "当前已是亚眠（征服）图池，跳过初始化", isDebug = true)
             return true
         }
         val amiensPayload = buildServerUpdatePayload(
@@ -679,7 +683,7 @@ class CardToolService(
             playerLimit = config.player,
             mapsOverride = AMIENS_CONQUEST_ROTATION
         )
-        log(config, onEvent, "正在将服务器初始化为亚眠（征服）图池...")
+        log(config, onEvent, "正在将服务器初始化为亚眠（征服）图池...", isDebug = true)
         updateQuiet(amiensPayload, "初始化亚眠")
 
         var lastState: ServerState? = null
@@ -689,7 +693,7 @@ class CardToolService(
             val state = runCatching { api.getServerDetails(sessionId, config.gameId) }.getOrNull()
             lastState = state
             if (state != null && isAmiensConquestRotation(state)) {
-                log(config, onEvent, "已确认当前为亚眠（征服）图池（共 ${state.rotation.size} 图），继续后续卡服")
+                log(config, onEvent, "已重置为亚眠图池")
                 return true
             }
             if (attempt == 2) {
@@ -718,6 +722,15 @@ class CardToolService(
                 client.ping()
             }
         }
+    }
+
+    /** 将图池状态格式化为紧凑单行摘要，如「西奈沙漠 · 行動模式 12/24图 (1/64)」。 */
+    private fun formatPoolBrief(state: ServerState, targetMinMap: Int? = null): String {
+        val firstMap = state.rotation.firstOrNull()?.mapPrettyName.orEmpty().ifEmpty { "未知地图" }
+        val modesText = state.rotation.map { it.modePrettyName }.filter { it.isNotEmpty() }.distinct().joinToString("/")
+        val mapPart = if (modesText.isNotEmpty()) "$firstMap · $modesText" else firstMap
+        val countPart = if (targetMinMap != null) "${state.rotation.size}/${targetMinMap}图" else "${state.rotation.size}图"
+        return "$mapPart $countPart (${state.slots.occupied}/${state.slots.soldierMax})"
     }
 
     /** 错误详情：GatewayError 展开原始 code/message/method，便于定位服务端拒绝原因。 */

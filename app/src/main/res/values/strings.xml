@@ -106,7 +106,7 @@
     <string name="label_game_mode">游戏模式</string>
     <string name="label_player_capacity">服务器人数规模</string>
     <string name="label_player_count">%1$d 人</string>
-    <string name="label_min_map_count">最少地图数量</string>
+    <string name="label_min_map_count">最少地图数量（0 为不限）</string>
     <string name="btn_collapse_advanced_warmup">收起预热高级设置</string>
     <string name="btn_expand_advanced_warmup">展开预热高级设置</string>
     <string name="label_warmup_gameid">预设图池所在服务器GameID</string>

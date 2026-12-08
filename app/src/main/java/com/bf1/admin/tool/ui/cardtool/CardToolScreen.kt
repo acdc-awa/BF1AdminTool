@@ -785,7 +785,7 @@ private fun buildConfig(
         gameId = gameId,
         mode = mode,
         player = player,
-        minMap = minMap.toIntOrNull() ?: 1,
+        minMap = minMap.toIntOrNull()?.coerceAtLeast(0) ?: 0,
         primeGid = primeGid.trim(),
         primeRounds = primeRounds.toIntOrNull() ?: 2,
         primeStaySeconds = primeStay.toIntOrNull() ?: 5,

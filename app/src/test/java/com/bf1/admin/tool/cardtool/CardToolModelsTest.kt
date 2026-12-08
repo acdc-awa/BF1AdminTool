@@ -145,6 +145,19 @@ class CardToolModelsTest {
     }
 
     @Test
+    fun minMapZeroSkipsMapCountCheck() {
+        val unlimited = CardToolConfig(gameId = "123", mode = 0x2, minMap = 0)
+        assertEquals(true, unlimited.isMapCountSatisfied(0))
+        assertEquals(true, unlimited.isMapCountSatisfied(1))
+        assertEquals(true, unlimited.isMapCountSatisfied(24))
+
+        val limited = CardToolConfig(gameId = "123", mode = 0x2, minMap = 24)
+        assertEquals(false, limited.isMapCountSatisfied(23))
+        assertEquals(true, limited.isMapCountSatisfied(24))
+        assertEquals(true, limited.isMapCountSatisfied(30))
+    }
+
+    @Test
     fun amiensConquestRotationDetection() {
         val slots = ServerSlots(0, 64, 0, 4)
         val amiens = ServerState(

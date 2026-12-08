@@ -141,7 +141,9 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
 
-            onEvent(CardToolService.Event.Log("正在校准服务器信息（GameID / GUID）..."))
+            if (config.debugLogs) {
+                onEvent(CardToolService.Event.Log("正在校准服务器信息（GameID / GUID）..."))
+            }
             val calibration = try {
                 serverRefreshService.calibrateForCardTool(server)
             } catch (e: CancellationException) {
@@ -179,7 +181,7 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
                     if (calibration.nameChanged) {
                         onEvent(CardToolService.Event.Log("服务器名称已更新：${latest.serverName}"))
                     }
-                    if (!calibration.gameIdChanged && !calibration.serverIdChanged && !calibration.nameChanged) {
+                    if (config.debugLogs && !calibration.gameIdChanged && !calibration.serverIdChanged && !calibration.nameChanged) {
                         onEvent(CardToolService.Event.Log("校准通过：${latest.serverName} (GameID=$latestGameId)"))
                     }
                     onEvent(CardToolService.Event.Phase(nextPhase))

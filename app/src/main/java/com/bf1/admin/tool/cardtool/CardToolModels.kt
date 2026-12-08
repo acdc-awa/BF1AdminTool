@@ -72,6 +72,9 @@ data class CardToolConfig(
 
     /** 目标模式中文名；mode 未定义时返回 null。 */
     val modePrettyName: String? get() = modeName?.let { MODE_PRETTY_NAMES[it] }
+
+    /** 图池数量是否满足要求；minMap <= 0 表示不检验地图数量。 */
+    fun isMapCountSatisfied(rotationSize: Int): Boolean = minMap <= 0 || rotationSize >= minMap
 }
 
 /** 服务器轮换条目（来自 GameServer.getServerDetails 的 rotation）。 */
