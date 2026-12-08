@@ -118,15 +118,17 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
             val onEvent: (CardToolService.Event) -> Unit = { event ->
                 when (event) {
                     is CardToolService.Event.Log -> {
-                        _logs.value = _logs.value + LogLine(event.message, event.isError)
+                        appendLog(LogLine(event.message, event.isError))
                     }
                     is CardToolService.Event.Phase -> _phase.value = event.phase
                     is CardToolService.Event.Finished -> {
                         _isRunning.value = false
                         _phase.value = null
-                        _logs.value = _logs.value + LogLine(
-                            if (event.success) "完成: ${event.message}" else "失败: ${event.message}",
-                            isError = !event.success
+                        appendLog(
+                            LogLine(
+                                if (event.success) "完成: ${event.message}" else "失败: ${event.message}",
+                                isError = !event.success
+                            )
                         )
                         _lastResult.value = ResultSummary(event.success, event.message)
                         _message.tryEmit(event.message)
@@ -193,8 +195,14 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
         if (_isRunning.value) {
             _isRunning.value = false
             _phase.value = null
-            _logs.value = _logs.value + LogLine("已停止", isError = true)
+            appendLog(LogLine("已停止", isError = true))
         }
+    }
+
+    /** 追加日志并限制最大保留条数，避免长时挂机卡服导致列表无限增长。 */
+    private fun appendLog(line: LogLine) {
+        val next = _logs.value + line
+        _logs.value = if (next.size > MAX_LOG_LINES) next.takeLast(MAX_LOG_LINES) else next
     }
 
     /** 清空日志（运行中允许，不影响任务）。 */
@@ -205,5 +213,9 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         runJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        private const val MAX_LOG_LINES = 800
     }
 }

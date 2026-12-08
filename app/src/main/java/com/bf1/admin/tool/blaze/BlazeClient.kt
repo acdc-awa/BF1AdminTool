@@ -71,6 +71,48 @@ object BlazeParsing {
     /** 从 gameInfo 提取协议版本 VSTR。 */
     fun protocolVersionFrom(gameInfo: Map<String, Any?>?): String =
         gameInfo?.get("VSTR 1")?.toString().orEmpty()
+
+    /**
+     * 判断服务端协议版本是否异常：
+     * 正常 PC 服务端协议版本以 "4" 结尾（如 "5161504"）；非 "4" 结尾（如 "5161505"）说明服务端处于异常状态，
+     * 应直接拒绝继续。空字符串（如满员/查询失败未能读到 VSTR）不判异常。
+     */
+    fun isAbnormalProtocolVersion(protocolVersion: String): Boolean =
+        protocolVersion.isNotEmpty() && !protocolVersion.endsWith("4")
+
+    /**
+     * 解析 GameManager.NotifyPlayerRemoved 通知；若匹配指定 [gameId] 与 [personaId]，返回原因码 REAS，否则返回 null。
+     */
+    fun playerRemovedReason(packet: BlazePacket, gameId: Long, personaId: Long): Long? {
+        if (packet.method != "GameManager.NotifyPlayerRemoved") return null
+        val data = packet.data ?: return null
+        val gid = (data["GID  0"] as? Number)?.toLong() ?: (data["GID"] as? Number)?.toLong()
+        val pid = (data["PID  0"] as? Number)?.toLong() ?: (data["PID"] as? Number)?.toLong()
+        if (gid != gameId || pid != personaId) return null
+        return (data["REAS 0"] as? Number)?.toLong() ?: (data["REAS"] as? Number)?.toLong() ?: -1L
+    }
+
+    /** 将 Blaze NotifyPlayerRemoved 的 REAS 数值转为可读说明。 */
+    fun describeRemovedReason(reason: Long): String {
+        val label = when (reason) {
+            0L -> "PLAYER_JOIN_TIMEOUT(进服超时)"
+            1L -> "PLAYER_CONN_LOST(连接断开)"
+            2L -> "BLAZESERVER_CONN_LOST(Blaze断连)"
+            3L -> "MIGRATION_FAILED(主机迁移失败)"
+            4L -> "GAME_DESTROYED(房间已销毁)"
+            5L -> "GAME_ENDED(对局结束)"
+            6L -> "PLAYER_LEFT(主动离开)"
+            7L -> "GROUP_LEFT(小队离开)"
+            8L -> "PLAYER_KICKED(被踢出)"
+            9L -> "PLAYER_KICKED_WITH_BAN(被封禁踢出)"
+            10L -> "PLAYER_JOIN_FROM_QUEUE_FAILED(排队进服失败)"
+            11L -> "PLAYER_RESERVATION_TIMEOUT(占位超时)"
+            12L -> "HOST_EJECTED(被主机移出)"
+            18L -> "服务端拒绝/异常移出"
+            else -> "未知原因"
+        }
+        return "REAS=$reason $label"
+    }
 }
 
 /** Blaze 登录结果（对应 CardTool createBlazeSession 中提取的信息）。 */
@@ -99,7 +141,9 @@ data class JoinResult(
     val protocolVersion: String?,
     val prosSeen: Boolean,
     val socketDead: Boolean,
-    val roles: List<String> = emptyList()
+    val roles: List<String> = emptyList(),
+    val kicked: Boolean = false,
+    val fatal: Boolean = false
 )
 
 /**
@@ -174,6 +218,13 @@ class BlazeClient(
         send("UserSessions.updateNetworkInfo", BlazePackets.updateNetworkInfo(), timeoutMs = 8_000)
     }
 
+    /** 发送 Util.ping 心跳包保持 Blaze 长连接活跃。 */
+    suspend fun ping(timeoutMs: Long = 5_000): Boolean =
+        runCatching {
+            val resp = send("Util.ping", emptyMap(), timeoutMs = timeoutMs)
+            resp.error == null
+        }.getOrDefault(false)
+
     /** GameManager.getFullGameData；出错时不抛异常，把 errorName/errc 带回给调用方。 */
     suspend fun getFullGameData(gameId: Long, timeoutMs: Long = 20_000): FullGameData {
         val resp = send("GameManager.getFullGameData", BlazePackets.getFullGameData(gameId), timeoutMs = timeoutMs)
@@ -212,9 +263,13 @@ class BlazeClient(
         rolesCache: List<String> = emptyList(),
         postJoinState: Boolean = true,
         joinConfirmTimeoutMs: Long = 12_000,
-        joinPollIntervalMs: Long = 500
+        joinPollIntervalMs: Long = 500,
+        prefetchedGameData: FullGameData? = null
     ): JoinResult {
-        val gameData = runCatching { getFullGameData(gameId) }.getOrNull()
+        val gameData = prefetchedGameData ?: runCatching { getFullGameData(gameId) }.getOrNull()
+        if (gameData != null && BlazeParsing.isAbnormalProtocolVersion(gameData.protocolVersion)) {
+            throw AbnormalServerProtocolException(gameData.protocolVersion)
+        }
         val slotsFull = gameData?.errc == PARTICIPANT_SLOTS_FULL_ERRC
         val protocolVersion = gameData?.protocolVersion?.takeIf { it.isNotEmpty() }
             ?: protocolVersionCache.ifEmpty { DEFAULT_PROTOCOL_VERSION }
@@ -235,6 +290,8 @@ class BlazeClient(
             "joinGame: gameId=$gameId personaId=$personaId platformId=$platformId " +
                 "connectionGroup=$connectionGroup protocolVersion=$protocolVersion role=$role"
         )
+        // 清空上一轮遗留的通知，避免误匹配旧的 NotifyPlayerRemoved
+        socket.clearNotifications()
         val resp = try {
             send(
                 "GameManager.joinGame",
@@ -255,11 +312,28 @@ class BlazeClient(
         if (resp.error != null) {
             return JoinResult(
                 ok = false,
-                reason = "joinGame 返回错误: ${resp.error.message}",
+                reason = "joinGame 返回错误: ${resp.error.message} (${resp.error.name})",
                 protocolVersion = protocolVersion,
                 prosSeen = false,
                 socketDead = shouldRebuildSession(resp.error.name),
-                roles = roles
+                roles = roles,
+                fatal = isFatalJoinError(resp.error.name)
+            )
+        }
+
+        // 若刚进服就被服务端移出（如 REAS=18 / REAS=8），直接快速失败，避免白等 12 秒
+        pollPlayerRemovedReason(gameId, personaId)?.let { reas ->
+            val desc = BlazeParsing.describeRemovedReason(reas)
+            debugError("进服后被服务端移出: $desc")
+            return JoinResult(
+                ok = false,
+                reason = "被服务端踢出 ($desc)",
+                protocolVersion = protocolVersion,
+                prosSeen = false,
+                socketDead = false,
+                roles = roles,
+                kicked = true,
+                fatal = reas == 9L
             )
         }
 
@@ -267,18 +341,31 @@ class BlazeClient(
         if (postJoinState) {
             runCatching { sendPostJoinState(gameId, personaId, connectionGroup.last(), gameData?.gameInfo) }
                 .onFailure { debugError("post-join 状态包失败: ${it.message}") }
-            // 等 UserSessions 的 game 绑定通知（best-effort，对应 Python wait_session_game_binding）
+            // 等 UserSessions 的 game 绑定通知（不丢弃 NotifyPlayerRemoved）
             runCatching { waitSessionGameBinding(gameId, personaId, 1_500) }
                 .onSuccess { if (it) debug("已收到 UserSessionExtendedDataUpdate 绑定通知") }
         }
 
         // 确认进服：只认 PROS 里出现自己的 PID（对齐 Python wait_until_seen）。
-        // 不再把 errc == PARTICIPANT_SLOTS_FULL_ERRC 当「已进入」：该 errc 按协议表是
-        // Core.ERR_AUTHENTICATION_REQUIRED，认证失败时会被误判成进服成功。
+        // 期间持续检查 NotifyPlayerRemoved，收到踢出通知立即失败返回。
         val deadline = System.currentTimeMillis() + joinConfirmTimeoutMs
         var lastErrorName: String? = null
         var lastErrc: Long? = null
         while (System.currentTimeMillis() < deadline) {
+            pollPlayerRemovedReason(gameId, personaId)?.let { reas ->
+                val desc = BlazeParsing.describeRemovedReason(reas)
+                debugError("进服确认期间被服务端移出: $desc")
+                return JoinResult(
+                    ok = false,
+                    reason = "被服务端踢出 ($desc)",
+                    protocolVersion = protocolVersion,
+                    prosSeen = false,
+                    socketDead = false,
+                    roles = roles,
+                    kicked = true,
+                    fatal = reas == 9L
+                )
+            }
             val state = runCatching { getFullGameData(gameId) }.getOrNull()
             lastErrorName = state?.errorName
             lastErrc = state?.errc
@@ -301,13 +388,55 @@ class BlazeClient(
         )
     }
 
-    /** 等 UserSessions.UserSessionExtendedDataUpdate 通知里出现该 persona+gameId 的绑定。 */
-    suspend fun waitSessionGameBinding(gameId: Long, personaId: Long, timeoutMs: Long): Boolean {
-        val packet = socket.waitForNotification(timeoutMs) { p ->
-            p.method == "UserSessions.UserSessionExtendedDataUpdate" &&
-                sessionHasGame(p.data, personaId, gameId)
+    /** 非阻塞检查是否收到了当前玩家在目标服的 NotifyPlayerRemoved 通知，返回 REAS 或 null。 */
+    fun pollPlayerRemovedReason(gameId: Long, personaId: Long): Long? {
+        val packet = socket.pollMatchingNotification {
+            BlazeParsing.playerRemovedReason(it, gameId, personaId) != null
+        } ?: return null
+        return BlazeParsing.playerRemovedReason(packet, gameId, personaId)
+    }
+
+    /**
+     * 持续占位等待，直到收到服务端 NotifyPlayerRemoved（通常约 30 秒空闲/未连真客户端后踢出）、
+     * 连接断开，或达到上限 [maxWaitMs]。协程取消时立即退出。
+     * @return 收到踢出通知时返回 REAS 码；连接断开或超时返回 null。
+     */
+    suspend fun waitUntilPlayerRemoved(
+        gameId: Long,
+        personaId: Long,
+        maxWaitMs: Long = 60_000,
+        pollIntervalMs: Long = 250,
+        pingIntervalMs: Long = 15_000
+    ): Long? {
+        val now = System.currentTimeMillis()
+        val deadline = now + maxWaitMs
+        var nextPingAt = now + pingIntervalMs
+        while (System.currentTimeMillis() < deadline && !socket.isClosed) {
+            pollPlayerRemovedReason(gameId, personaId)?.let { return it }
+            if (pingIntervalMs > 0 && System.currentTimeMillis() >= nextPingAt) {
+                ping()
+                nextPingAt = System.currentTimeMillis() + pingIntervalMs
+                if (socket.isClosed) break
+            }
+            kotlinx.coroutines.delay(pollIntervalMs)
         }
-        return packet != null
+        return pollPlayerRemovedReason(gameId, personaId)
+    }
+
+    /** 等 UserSessions.UserSessionExtendedDataUpdate 通知里出现该 persona+gameId 的绑定（不丢弃其他通知）。 */
+    suspend fun waitSessionGameBinding(gameId: Long, personaId: Long, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline && !socket.isClosed) {
+            val packet = socket.pollMatchingNotification { p ->
+                p.method == "UserSessions.UserSessionExtendedDataUpdate" &&
+                    sessionHasGame(p.data, personaId, gameId)
+            }
+            if (packet != null) return true
+            // 如果已经收到被踢通知，提前结束等待，交由外层立即报错
+            if (socket.hasNotification { BlazeParsing.playerRemovedReason(it, gameId, personaId) != null }) break
+            kotlinx.coroutines.delay(100)
+        }
+        return false
     }
 
     /** 进服后「伪装真客户端」状态包：mesh / 玩家属性 / MODE=3 / telemetry。 */
@@ -392,11 +521,30 @@ class BlazeClient(
                 errorName.contains("INVALID_SESSION") ||
                 errorName.contains("SESSION_EXPIRED") ||
                 errorName.contains("TIMEOUT")
+
+        /**
+         * 明确不可恢复的 joinGame 拒绝错误（封禁、密码/准入不符、游戏不存在、权限不足、协议版本不匹配），
+         * 遇到时应立即停止而不是继续盲目重试；满员（*_FULL）不在此列，交由连续失败次数止损。
+         */
+        fun isFatalJoinError(errorName: String): Boolean =
+            errorName == "GAMEMANAGER_ERR_INVALID_GAME_ID" ||
+                errorName == "GAMEMANAGER_ERR_PLAYER_BANNED" ||
+                errorName == "AUTH_ERR_BANNED" ||
+                errorName == "AUTH_ERR_PERSONA_BANNED" ||
+                errorName == "GAMEMANAGER_ERR_GAME_ENTRY_CRITERIA_FAILED" ||
+                errorName == "AUTH_ERR_INVALID_PASSWORD" ||
+                errorName == "GAMEMANAGER_ERR_PERMISSION_DENIED" ||
+                errorName == "ERR_AUTHORIZATION_REQUIRED" ||
+                errorName == "GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH"
     }
 }
 
 /** Blaze 协议错误（响应结构不符合预期）。 */
 class BlazeProtocolException(message: String) : Exception(message)
+
+/** 服务端协议版本异常（非 4 结尾），应立即中止卡服流程，避免继续重试或破坏图池。 */
+class AbnormalServerProtocolException(val protocolVersion: String) :
+    Exception("服务器端异常，无法继续（协议版本 $protocolVersion 非 4 结尾）")
 
 private suspend fun <T> CompletableFuture<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     whenComplete { value, error ->

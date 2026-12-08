@@ -143,4 +143,32 @@ class CardToolModelsTest {
         assertEquals(listOf("98765432101234"), customConfig.primeGids)
         assertEquals(true, customConfig.debugLogs)
     }
+
+    @Test
+    fun amiensConquestRotationDetection() {
+        val slots = ServerSlots(0, 64, 0, 4)
+        val amiens = ServerState(
+            guid = "g1",
+            mapMode = "Conquest",
+            rotation = listOf(MapRotationEntry("level://MP_Amiens_LandscapeLarge", "亞眠", "征服")),
+            slots = slots
+        )
+        assertEquals(true, isAmiensConquestRotation(amiens))
+
+        val wrongMap = amiens.copy(
+            rotation = listOf(MapRotationEntry("level://MP_Alps_LandscapeLarge", "阿爾卑斯", "征服"))
+        )
+        assertEquals(false, isAmiensConquestRotation(wrongMap))
+
+        val wrongMode = amiens.copy(mapMode = "BreakthroughLarge")
+        assertEquals(false, isAmiensConquestRotation(wrongMode))
+
+        val mixed = amiens.copy(
+            rotation = listOf(
+                MapRotationEntry("level://MP_Amiens_LandscapeLarge", "亞眠", "征服"),
+                MapRotationEntry("level://MP_Alps_LandscapeLarge", "阿爾卑斯", "征服")
+            )
+        )
+        assertEquals(false, isAmiensConquestRotation(mixed))
+    }
 }

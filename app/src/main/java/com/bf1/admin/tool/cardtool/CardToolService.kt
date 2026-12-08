@@ -1,8 +1,10 @@
 package com.bf1.admin.tool.cardtool
 
+import com.bf1.admin.tool.blaze.AbnormalServerProtocolException
 import com.bf1.admin.tool.blaze.BlazeClient
 import com.bf1.admin.tool.blaze.BlazeConnectionClosedException
 import com.bf1.admin.tool.blaze.BlazeLoginResult
+import com.bf1.admin.tool.blaze.BlazeParsing
 import com.bf1.admin.tool.blaze.BlazeSocket
 import com.bf1.admin.tool.data.remote.CardToolApiService
 import com.bf1.admin.tool.data.remote.GatewayError
@@ -143,8 +145,7 @@ class CardToolService(
                 )
                 val error = performAnchor(config, sessionId, current.guid, anchorPayload, "手动锚定", onEvent)
                 if (error == null) {
-                    log(config, onEvent, "手动锚定：锚定完成，保持占位 3 秒后断开")
-                    delay(3000)
+                    holdUntilRemoved(config, client, session.socket, gameId, login.personaId, "手动锚定", onEvent)
                     onEvent(Event.Finished(true, "手动锚定完成，请尽快进入服务器"))
                 } else {
                     onEvent(Event.Finished(false, "手动锚定失败: $error"))
@@ -214,6 +215,12 @@ class CardToolService(
         )
         val name = data.gameInfo?.get("GNAM 1")?.toString().orEmpty()
         if (name.isNotEmpty()) log(config, onEvent, "服务器名(GAME): $name")
+        if (BlazeParsing.isAbnormalProtocolVersion(data.protocolVersion)) {
+            val msg = "服务器端异常，无法继续（协议版本 ${data.protocolVersion} 非 4 结尾）"
+            log(config, onEvent, msg, isError = true)
+            onEvent(Event.Finished(false, msg))
+            return
+        }
         onEvent(Event.Finished(true, "诊断完成：登录/Blaze/服务器查询链路正常"))
     }
 
@@ -254,162 +261,266 @@ class CardToolService(
             }
         }
 
-        // 1. 服务器详情 + 管理员校验
-        val rsp = api.getFullServerDetails(sessionId, config.gameId)
-        val adminIds = rsp.adminList.map { it.personaId }.toSet() + rsp.ownerPersonaId
-        if (login.personaId.toString() !in adminIds) {
-            throw IllegalStateException("该用户不是服务器管理员")
-        }
-        log(config, onEvent, "管理员身份已确认: ${rsp.serverSettings.name}")
-        log(config, onEvent, "选定模式: ${config.modePrettyName} [${config.player}人]")
+        // 保证无论正常完成、异常中止还是协程取消，当前活跃的 BlazeSocket（含重连后的新连接）都会被关闭
+        try {
+            // 1. 服务器详情 + 管理员校验
+            val rsp = api.getFullServerDetails(sessionId, config.gameId)
+            val adminIds = rsp.adminList.map { it.personaId }.toSet() + rsp.ownerPersonaId
+            if (login.personaId.toString() !in adminIds) {
+                throw IllegalStateException("该用户不是服务器管理员")
+            }
+            log(config, onEvent, "管理员身份已确认: ${rsp.serverSettings.name}")
+            log(config, onEvent, "选定模式: ${config.modePrettyName} [${config.player}人]")
 
-        val payloadBase = buildServerUpdatePayload(
-            serverId = rsp.serverId,
-            name = rsp.serverSettings.name,
-            description = rsp.serverSettings.description,
-            message = "${System.currentTimeMillis()} CardTool",
-            password = rsp.serverSettings.password,
-            customGameSettings = rsp.serverSettings.customGameSettings,
-            playerLimit = config.player
-        )
-
-        // 2. 预热阶段（可选，仅支持单个预设服）
-        if (config.primeGid.isNotBlank()) {
-            runPrimePhase(config, gameId, login, client, sessionId, onEvent)
-        }
-
-        // 3. 原版：进循环前先打一次基础轮换（失败忽略）
-        log(config, onEvent, "发送初始 RSP.updateServer（原版在循环前调用一次）", isDebug = true)
-        updateQuiet(payloadBase, "初始")
-
-        // 4. 主循环（Blaze 直连进服 → updateServer → sleep 2s → getServerDetails → 锚定/重试）
-        onEvent(Event.Phase("开始卡服"))
-        var loopCount = 0
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            loopCount++
-            try {
-                if (socketDead) {
-                    log(config, onEvent, "[#$loopCount] Blaze 连接已断开，重建连接")
-                    val re = reconnect(config, onEvent)
-                    socket.close()
-                    socket = re.socket
-                    client = re.client
-                    login = re.login
-                    socketDead = false
-                    log(config, onEvent, "[#$loopCount] 重连成功: ${re.login.displayName} (personaId=${re.login.personaId})")
-                }
-
-                // 纯 Blaze 直连进服（对齐 bf1_direct_join_stay_forever.py）：
-                // 不发任何 HTTP 进服请求、不 reserveSlot；joinGame 内部完成
-                // setClientState/updateNetworkInfo → getFullGameData → joinGame(gent=0) → 轮询 PROS 确认
-                log(config, onEvent, "[#$loopCount] Blaze 直连进服（无 HTTP reserveSlot）", isDebug = true)
-                val joinResult = client.joinGame(
-                    gameId = gameId,
-                    personaId = login.personaId,
-                    platformId = login.nucleusId,
-                    connectionGroupId = login.connectionGroupId,
-                    userExtendedData = login.userExtendedData,
-                    protocolVersionCache = protocolVersionCache,
-                    rolesCache = rolesCache,
-                    joinConfirmTimeoutMs = config.joinTimeoutMs,
-                    joinPollIntervalMs = config.joinPollIntervalMs
-                )
-                joinResult.protocolVersion?.let { protocolVersionCache = it }
-                if (joinResult.roles.isNotEmpty()) rolesCache = joinResult.roles
-                if (!joinResult.ok) {
-                    log(config, onEvent, "[#$loopCount] 进服失败: ${joinResult.reason}", isError = true)
-                    if (joinResult.socketDead) {
-                        socketDead = true
-                        continue
+            // 1.5 预检服务端协议版本与在线人数（在预热和初始 RSP.updateServer 之前拦截，避免改坏异常服或打断正常对局）
+            val precheck = runCatching { client.getFullGameData(gameId) }.getOrNull()
+            if (precheck != null) {
+                if (precheck.protocolVersion.isNotEmpty()) {
+                    log(config, onEvent, "目标服 Blaze 协议版本: ${precheck.protocolVersion}", isDebug = true)
+                    if (BlazeParsing.isAbnormalProtocolVersion(precheck.protocolVersion)) {
+                        throw AbnormalServerProtocolException(precheck.protocolVersion)
                     }
-                    runCatching { api.leaveGame(sessionId, config.gameId) }
-                    delay(1000)
-                    continue
+                    protocolVersionCache = precheck.protocolVersion
                 }
-                log(config, onEvent, "[#$loopCount] 进服成功")
-
-                updateQuiet(payloadBase, "循环#$loopCount")
-                delay(2000)
-
-                val current = api.getServerDetails(sessionId, config.gameId)
-                val firstMap = current.rotation.firstOrNull()?.mapPrettyName.orEmpty()
-                val modesText = current.rotation.map { it.modePrettyName }.distinct().joinToString(" ")
-                log(
-                    config,
-                    onEvent,
-                    "[#$loopCount] 图池检查: ${current.slots.occupied}/${current.slots.soldierMax} $firstMap " +
-                        "(${current.rotation.size}图) $modesText | mapMode=${current.mapMode} guid=${current.guid}"
-                )
-
-                if (current.mapMode == modeName && current.rotation.size >= config.minMap) {
-                    log(config, onEvent, "[#$loopCount] 地图符合条件，正在锚定")
-                    val pinned = buildPinnedRotation(current.rotation, config.mode)
-                    log(config, onEvent, "[#$loopCount] 锚定轮换: ${pinned.size} 图，gameMode=${pinned.firstOrNull()?.get("gameMode")}", isDebug = true)
-                    val anchorPayload = buildServerUpdatePayload(
-                        serverId = rsp.serverId,
-                        name = rsp.serverSettings.name,
-                        description = rsp.serverSettings.description,
-                        message = "${System.currentTimeMillis()} CardTool",
-                        password = rsp.serverSettings.password,
-                        customGameSettings = rsp.serverSettings.customGameSettings,
-                        playerLimit = config.player,
-                        mapsOverride = pinned
-                    )
-                    val error = performAnchor(config, sessionId, current.guid, anchorPayload, "#$loopCount 自动锚定", onEvent)
-                    if (error != null) {
-                        log(config, onEvent, "[#$loopCount] 锚定失败，可点「手动锚定」重试: $error", isError = true)
-                    }
-                    log(config, onEvent, "[#$loopCount] 锚定完成，请尽快进入服务器")
-                    onEvent(Event.Finished(true, "卡服完成，请尽快进入服务器"))
+                if (precheck.roles.isNotEmpty()) rolesCache = precheck.roles
+                if (precheck.players.isNotEmpty()) {
+                    val msg = "目标服当前已有 ${precheck.players.size} 名玩家，仅允许空服开卡"
+                    log(config, onEvent, msg, isError = true)
+                    onEvent(Event.Finished(false, msg))
                     return
                 }
-
-                // 条件不满足 → 离开重试（对齐原版顺序）
-                log(
-                    config,
-                    onEvent,
-                    "[#$loopCount] 图池未就绪 (当前 mapMode=${current.mapMode}，需要 $modeName；" +
-                        "当前 ${current.rotation.size}/${config.minMap} 图)，离开重试"
-                )
-                runCatching { api.leaveGame(sessionId, config.gameId) }
-                delay(1000)
-                updateQuiet(payloadBase, "重试#$loopCount")
-                updateQuiet(payloadBase, "重试#$loopCount")
-                delay(3000)
-                if (current.slots.occupied > 1) {
-                    log(config, onEvent, "[#$loopCount] 服务器有其他玩家进入，等待中")
-                    delay(10_000)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log(config, onEvent, "[#$loopCount] 循环出错: ${describe(e)}", isError = true)
-                if (e is BlazeConnectionClosedException) {
-                    socketDead = true
-                } else if (e is GatewayError && (e.code == -32501 || e.code == -32504)) {
-                    // 缓存的 session 已被网关废弃：强制失效后重换（走 CredentialManager 统一路径）
-                    log(config, onEvent, "[#$loopCount] Gateway Session 失效，强制重换...")
-                    credentialManager.invalidateActiveSession()
-                    sessionId = credentialManager.getActiveSessionId()
-                }
-                delay(3000)
             }
+
+            // 1.8 确认可以卡服后，先统一重置为亚眠（征服）图池并确认生效，保证后续卡服初始状态一致
+            if (!ensureAmiensRotation(config, rsp, sessionId, ::updateQuiet, onEvent)) {
+                return
+            }
+
+            val payloadBase = buildServerUpdatePayload(
+                serverId = rsp.serverId,
+                name = rsp.serverSettings.name,
+                description = rsp.serverSettings.description,
+                message = "${System.currentTimeMillis()} CardTool",
+                password = rsp.serverSettings.password,
+                customGameSettings = rsp.serverSettings.customGameSettings,
+                playerLimit = config.player
+            )
+
+            // 2. 预热阶段（可选，仅支持单个预设服）；若预热导致连接断开，同步给主循环立即重连
+            val didPrime = config.primeGid.isNotBlank()
+            if (didPrime) {
+                if (runPrimePhase(config, login, client, socket, sessionId, onEvent)) {
+                    socketDead = true
+                }
+            }
+            // 无预热时，首轮可直接复用预检到的 getFullGameData，省去一次重复查询
+            var initialGameData = if (!didPrime && precheck?.errorName == null) precheck else null
+
+            // 3. 原版：进循环前先打一次基础轮换（失败忽略）
+            log(config, onEvent, "发送初始 RSP.updateServer（原版在循环前调用一次）", isDebug = true)
+            updateQuiet(payloadBase, "初始")
+
+            // 4. 主循环（Blaze 直连进服 → updateServer → sleep 2s → getServerDetails → 锚定/重试）
+            onEvent(Event.Phase("开始卡服"))
+            var loopCount = 0
+            var consecutiveJoinFailures = 0
+            var consecutiveKicks = 0
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                loopCount++
+                try {
+                    if (socketDead || socket.isClosed) {
+                        log(config, onEvent, "[#$loopCount] Blaze 连接已断开，重建连接")
+                        val re = reconnect(config, onEvent)
+                        socket.close()
+                        socket = re.socket
+                        client = re.client
+                        login = re.login
+                        socketDead = false
+                        initialGameData = null
+                        log(config, onEvent, "[#$loopCount] 重连成功: ${re.login.displayName} (personaId=${re.login.personaId})")
+                    }
+
+                    // 纯 Blaze 直连进服（对齐 bf1_direct_join_stay_forever.py）：
+                    // 不发任何 HTTP 进服请求、不 reserveSlot；joinGame 内部完成
+                    // getFullGameData（首轮可复用预检）→ joinGame(gent=0) → 轮询 PROS 确认
+                    log(config, onEvent, "[#$loopCount] Blaze 直连进服（无 HTTP reserveSlot）", isDebug = true)
+                    val prefetched = initialGameData.also { initialGameData = null }
+                    val joinResult = client.joinGame(
+                        gameId = gameId,
+                        personaId = login.personaId,
+                        platformId = login.nucleusId,
+                        connectionGroupId = login.connectionGroupId,
+                        userExtendedData = login.userExtendedData,
+                        protocolVersionCache = protocolVersionCache,
+                        rolesCache = rolesCache,
+                        joinConfirmTimeoutMs = config.joinTimeoutMs,
+                        joinPollIntervalMs = config.joinPollIntervalMs,
+                        prefetchedGameData = prefetched
+                    )
+                    joinResult.protocolVersion?.let { protocolVersionCache = it }
+                    if (joinResult.roles.isNotEmpty()) rolesCache = joinResult.roles
+                    if (!joinResult.ok) {
+                        log(config, onEvent, "[#$loopCount] 进服失败: ${joinResult.reason}", isError = true)
+                        if (joinResult.fatal) {
+                            onEvent(Event.Finished(false, "进服被拒绝，无法继续：${joinResult.reason}"))
+                            return
+                        }
+                        consecutiveJoinFailures++
+                        if (joinResult.kicked) {
+                            consecutiveKicks++
+                            if (consecutiveKicks >= MAX_CONSECUTIVE_KICKS) {
+                                onEvent(
+                                    Event.Finished(
+                                        false,
+                                        "连续被服务端踢出 $MAX_CONSECUTIVE_KICKS 次，已自动停止：${joinResult.reason}"
+                                    )
+                                )
+                                return
+                            }
+                        }
+                        if (consecutiveJoinFailures >= MAX_CONSECUTIVE_JOIN_FAILURES) {
+                            onEvent(
+                                Event.Finished(
+                                    false,
+                                    "连续进服失败 $MAX_CONSECUTIVE_JOIN_FAILURES 次，已自动停止：${joinResult.reason}"
+                                )
+                            )
+                            return
+                        }
+                        if (joinResult.socketDead) {
+                            socketDead = true
+                            continue
+                        }
+                        runCatching { api.leaveGame(sessionId, config.gameId) }
+                        delay(1000)
+                        continue
+                    }
+                    consecutiveJoinFailures = 0
+                    consecutiveKicks = 0
+                    log(config, onEvent, "[#$loopCount] 进服成功")
+
+                    updateQuiet(payloadBase, "循环#$loopCount")
+                    delay(2000)
+
+                    val current = api.getServerDetails(sessionId, config.gameId)
+                    val firstMap = current.rotation.firstOrNull()?.mapPrettyName.orEmpty()
+                    val modesText = current.rotation.map { it.modePrettyName }.distinct().joinToString(" ")
+                    log(
+                        config,
+                        onEvent,
+                        "[#$loopCount] 图池检查: ${current.slots.occupied}/${current.slots.soldierMax} $firstMap " +
+                            "(${current.rotation.size}图) $modesText | mapMode=${current.mapMode} guid=${current.guid}"
+                    )
+
+                    if (current.mapMode == modeName && current.rotation.size >= config.minMap) {
+                        log(config, onEvent, "[#$loopCount] 地图符合条件，正在锚定")
+                        val pinned = buildPinnedRotation(current.rotation, config.mode)
+                        log(config, onEvent, "[#$loopCount] 锚定轮换: ${pinned.size} 图，gameMode=${pinned.firstOrNull()?.get("gameMode")}", isDebug = true)
+                        val anchorPayload = buildServerUpdatePayload(
+                            serverId = rsp.serverId,
+                            name = rsp.serverSettings.name,
+                            description = rsp.serverSettings.description,
+                            message = "${System.currentTimeMillis()} CardTool",
+                            password = rsp.serverSettings.password,
+                            customGameSettings = rsp.serverSettings.customGameSettings,
+                            playerLimit = config.player,
+                            mapsOverride = pinned
+                        )
+                        var error = performAnchor(config, sessionId, current.guid, anchorPayload, "#$loopCount 自动锚定", onEvent)
+                        if (error != null && !socket.isClosed && client.pollPlayerRemovedReason(gameId, login.personaId) == null) {
+                            log(config, onEvent, "[#$loopCount] 锚定失败（$error），1.5 秒后在服内自动重试一次", isError = true)
+                            delay(ANCHOR_RETRY_DELAY_MS)
+                            if (!socket.isClosed && client.pollPlayerRemovedReason(gameId, login.personaId) == null) {
+                                error = performAnchor(config, sessionId, current.guid, anchorPayload, "#$loopCount 自动锚定重试", onEvent)
+                            }
+                        }
+                        if (error != null) {
+                            val msg = "锚定失败，可点「手动锚定」重试：$error"
+                            log(config, onEvent, "[#$loopCount] $msg", isError = true)
+                            onEvent(Event.Finished(false, msg))
+                            return
+                        }
+                        // 锚定成功后保持占位直到服务端移出（通常约 30 秒），给管理员留足进服窗口
+                        holdUntilRemoved(config, client, socket, gameId, login.personaId, "#$loopCount", onEvent)
+                        onEvent(Event.Finished(true, "卡服完成，请尽快进入服务器"))
+                        return
+                    }
+
+                    // 条件不满足 → 离开重试（对齐原版顺序）
+                    log(
+                        config,
+                        onEvent,
+                        "[#$loopCount] 图池未就绪 (当前 mapMode=${current.mapMode}，需要 $modeName；" +
+                            "当前 ${current.rotation.size}/${config.minMap} 图)，离开重试"
+                    )
+                    runCatching { api.leaveGame(sessionId, config.gameId) }
+                    delay(1000)
+                    updateQuiet(payloadBase, "重试#$loopCount")
+                    updateQuiet(payloadBase, "重试#$loopCount")
+                    delay(3000)
+                    if (current.slots.occupied > 1) {
+                        log(config, onEvent, "[#$loopCount] 服务器有其他玩家进入，等待中")
+                        delay(10_000)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: AbnormalServerProtocolException) {
+                    throw e
+                } catch (e: Exception) {
+                    log(config, onEvent, "[#$loopCount] 循环出错: ${describe(e)}", isError = true)
+                    if (e is BlazeConnectionClosedException) {
+                        socketDead = true
+                    } else if (e is GatewayError && (e.code == -32501 || e.code == -32504)) {
+                        // 缓存的 session 已被网关废弃：强制失效后重换（走 CredentialManager 统一路径）
+                        log(config, onEvent, "[#$loopCount] Gateway Session 失效，强制重换...")
+                        credentialManager.invalidateActiveSession()
+                        sessionId = credentialManager.getActiveSessionId()
+                    }
+                    delay(3000)
+                }
+            }
+        } finally {
+            socket.close()
         }
     }
 
-    /** 预热阶段：先进出暖服若干次（仅支持单个预设服）。 */
-    private suspend fun runPrimePhase(
+    /** 锚定成功后持续占位，直到服务端移出（约 30 秒）、连接断开、达到 60 秒上限或用户手动停止。 */
+    private suspend fun holdUntilRemoved(
         config: CardToolConfig,
-        gameId: Long,
-        login: BlazeLoginResult,
         client: BlazeClient,
-        sessionId: String,
+        socket: BlazeSocket,
+        gameId: Long,
+        personaId: Long,
+        tag: String,
         onEvent: (Event) -> Unit
     ) {
+        onEvent(Event.Phase("占位等待"))
+        log(config, onEvent, "[$tag] 锚定完成，请尽快进入服务器（持续占位中，等待服务端移出或手动停止）")
+        val reas = client.waitUntilPlayerRemoved(gameId, personaId, maxWaitMs = 60_000)
+        when {
+            reas != null -> log(config, onEvent, "[$tag] 占位结束：已被服务端移出 (${BlazeParsing.describeRemovedReason(reas)})")
+            socket.isClosed -> log(config, onEvent, "[$tag] 占位结束：Blaze 连接已断开")
+            else -> log(config, onEvent, "[$tag] 占位等待已达 60 秒上限，主动断开连接")
+        }
+    }
+
+    /**
+     * 预热阶段：先进出暖服若干次（仅支持单个预设服）。
+     * @return 若预热期间 Blaze 连接已断开返回 true，供主循环立即重建连接。
+     */
+    private suspend fun runPrimePhase(
+        config: CardToolConfig,
+        login: BlazeLoginResult,
+        client: BlazeClient,
+        socket: BlazeSocket,
+        sessionId: String,
+        onEvent: (Event) -> Unit
+    ): Boolean {
         val primeGid = config.primeGid.trim()
-        if (primeGid.isEmpty() || primeGid == config.gameId) return
-        val g = primeGid.toLongOrNull() ?: return
+        if (primeGid.isEmpty() || primeGid == config.gameId) return false
+        val g = primeGid.toLongOrNull() ?: return false
+        var dead = false
         log(
             config,
             onEvent,
@@ -417,29 +528,44 @@ class CardToolService(
         )
         for (round in 1..config.primeRounds) {
             currentCoroutineContext().ensureActive()
+            if (dead || socket.isClosed) {
+                dead = true
+                break
+            }
             log(config, onEvent, "进服进度 ($round/${config.primeRounds}) 直连进暖服 $primeGid")
-            val r = client.joinGame(
-                gameId = g,
-                personaId = login.personaId,
-                platformId = login.nucleusId,
-                connectionGroupId = login.connectionGroupId,
-                userExtendedData = login.userExtendedData,
-                protocolVersionCache = "",
-                postJoinState = false,
-                joinConfirmTimeoutMs = 12_000,
-                joinPollIntervalMs = 500
-            )
+            val r = try {
+                client.joinGame(
+                    gameId = g,
+                    personaId = login.personaId,
+                    platformId = login.nucleusId,
+                    connectionGroupId = login.connectionGroupId,
+                    userExtendedData = login.userExtendedData,
+                    protocolVersionCache = "",
+                    postJoinState = false,
+                    joinConfirmTimeoutMs = 12_000,
+                    joinPollIntervalMs = 500
+                )
+            } catch (e: BlazeConnectionClosedException) {
+                log(config, onEvent, "预热期间 Blaze 连接断开，跳过剩余预热", isError = true)
+                dead = true
+                break
+            }
             if (!r.ok) {
                 log(config, onEvent, "预热进服失败($primeGid): ${r.reason}", isError = true)
+                if (r.socketDead) {
+                    dead = true
+                    break
+                }
                 continue
             }
             log(config, onEvent, "预热已在暖服 $primeGid，停留 ${config.primeStaySeconds} 秒", isDebug = true)
-            delay(config.primeStaySeconds * 1000L)
+            delayWithPing(config.primeStaySeconds * 1000L, client, socket)
             runCatching { api.leaveGame(sessionId, primeGid) }
             log(config, onEvent, "预热已离开暖服 $primeGid", isDebug = true)
             delay(1500)
         }
         log(config, onEvent, "预热阶段完成")
+        return dead || socket.isClosed
     }
 
     // ═══════════════════════════════════════════════════
@@ -526,10 +652,87 @@ class CardToolService(
             text.contains("ERR_AUTHORIZATION_REQUIRED", ignoreCase = true)
     }
 
+    /**
+     * 卡服前将服务器统一初始化为亚眠（征服）图池并确认生效。
+     * 若当前已是纯亚眠征服则直接跳过；否则下发亚眠图池并轮询确认，未确认成功则中止卡服。
+     */
+    private suspend fun ensureAmiensRotation(
+        config: CardToolConfig,
+        rsp: RspInfo,
+        sessionId: String,
+        updateQuiet: suspend (Map<String, Any?>, String) -> Unit,
+        onEvent: (Event) -> Unit
+    ): Boolean {
+        onEvent(Event.Phase("初始化亚眠图池"))
+        val initial = runCatching { api.getServerDetails(sessionId, config.gameId) }.getOrNull()
+        if (initial != null && isAmiensConquestRotation(initial)) {
+            log(config, onEvent, "当前已是亚眠（征服）图池，跳过初始化")
+            return true
+        }
+        val amiensPayload = buildServerUpdatePayload(
+            serverId = rsp.serverId,
+            name = rsp.serverSettings.name,
+            description = rsp.serverSettings.description,
+            message = "${System.currentTimeMillis()} CardTool",
+            password = rsp.serverSettings.password,
+            customGameSettings = rsp.serverSettings.customGameSettings,
+            playerLimit = config.player,
+            mapsOverride = AMIENS_CONQUEST_ROTATION
+        )
+        log(config, onEvent, "正在将服务器初始化为亚眠（征服）图池...")
+        updateQuiet(amiensPayload, "初始化亚眠")
+
+        var lastState: ServerState? = null
+        for (attempt in 1..AMIENS_CONFIRM_MAX_ATTEMPTS) {
+            currentCoroutineContext().ensureActive()
+            delay(AMIENS_CONFIRM_INTERVAL_MS)
+            val state = runCatching { api.getServerDetails(sessionId, config.gameId) }.getOrNull()
+            lastState = state
+            if (state != null && isAmiensConquestRotation(state)) {
+                log(config, onEvent, "已确认当前为亚眠（征服）图池（共 ${state.rotation.size} 图），继续后续卡服")
+                return true
+            }
+            if (attempt == 2) {
+                log(config, onEvent, "亚眠图池尚未生效，补发一次 RSP.updateServer", isDebug = true)
+                updateQuiet(amiensPayload, "初始化亚眠重试")
+            }
+        }
+        val actual = lastState?.let {
+            val maps = it.rotation.joinToString(",") { r -> r.mapPrettyName.ifEmpty { extractPinnedMapName(r.mapImage) } }
+            "mapMode=${it.mapMode}, rotation=[$maps]"
+        } ?: "无法读取当前图池"
+        val msg = "初始化亚眠图池失败，未确认切换成功（当前：$actual）"
+        log(config, onEvent, msg, isError = true)
+        onEvent(Event.Finished(false, msg))
+        return false
+    }
+
+    /** 较长等待期间每 15 秒发送一次 Util.ping 保持 Blaze 连接活跃。 */
+    private suspend fun delayWithPing(totalMs: Long, client: BlazeClient, socket: BlazeSocket) {
+        var remaining = totalMs
+        while (remaining > 0 && !socket.isClosed) {
+            val step = minOf(remaining, PING_INTERVAL_MS)
+            delay(step)
+            remaining -= step
+            if (remaining > 0 && !socket.isClosed) {
+                client.ping()
+            }
+        }
+    }
+
     /** 错误详情：GatewayError 展开原始 code/message/method，便于定位服务端拒绝原因。 */
     private fun describe(e: Throwable): String = when (e) {
         is GatewayError -> "code=${e.code} method=${e.method} raw=${e.rawMessage} (${e.message})"
         else -> e.message ?: e.javaClass.simpleName
+    }
+
+    companion object {
+        private const val MAX_CONSECUTIVE_JOIN_FAILURES = 5
+        private const val MAX_CONSECUTIVE_KICKS = 3
+        private const val ANCHOR_RETRY_DELAY_MS = 1_500L
+        private const val PING_INTERVAL_MS = 15_000L
+        private const val AMIENS_CONFIRM_MAX_ATTEMPTS = 3
+        private const val AMIENS_CONFIRM_INTERVAL_MS = 2_000L
     }
 
 }

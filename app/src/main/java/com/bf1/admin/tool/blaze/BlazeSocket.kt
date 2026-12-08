@@ -110,6 +110,31 @@ class BlazeSocket(
         return future
     }
 
+    /** 清空通知缓冲队列（例如新一轮 joinGame 前清掉旧轮次的遗留通知）。 */
+    fun clearNotifications() {
+        notifications.clear()
+    }
+
+    /** 非阻塞检查队列中是否存在匹配通知，不移除。 */
+    fun hasNotification(predicate: (BlazePacket) -> Boolean): Boolean =
+        notifications.any(predicate)
+
+    /**
+     * 非阻塞查找并取出首个匹配的通知包，不丢弃其他未匹配的通知（如 NotifyPlayerRemoved）。
+     * 未找到返回 null。
+     */
+    fun pollMatchingNotification(predicate: (BlazePacket) -> Boolean): BlazePacket? {
+        val it = notifications.iterator()
+        while (it.hasNext()) {
+            val packet = it.next()
+            if (predicate(packet)) {
+                it.remove()
+                return packet
+            }
+        }
+        return null
+    }
+
     /**
      * 等待匹配的通知包（对应 Python 的 PacketCollector.wait_for）。
      * 只消费 [notifications] 队列；不匹配的包会被丢弃。超时返回 null。
@@ -153,13 +178,13 @@ class BlazeSocket(
                 if (n < 0) break
                 if (n == 0) continue
                 for (packetBytes in framer.feed(chunk.copyOfRange(0, n))) {
-                    val packet = BlazeCodec.decode(packetBytes)
+                    val packet = runCatching { BlazeCodec.decode(packetBytes) }.getOrNull() ?: continue
                     if (packet.method == "KeepAlive") continue
                     val future = synchronized(lock) { pending.remove(packet.id) }
                     if (future != null) {
                         future.complete(packet)
                     } else {
-                        // 通知包（无对应请求）：入队供 waitForNotification；队列满则丢最旧
+                        // 通知包（无对应请求）：入队供 pollMatchingNotification / waitForNotification；队列满则丢最旧
                         while (!notifications.offerLast(packet)) notifications.pollFirst()
                     }
                 }
@@ -169,6 +194,7 @@ class BlazeSocket(
         } finally {
             val err = BlazeConnectionClosedException("Connection Closed")
             synchronized(lock) {
+                closed = true
                 val it = pending.iterator()
                 while (it.hasNext()) {
                     val (_, f) = it.next()

@@ -99,6 +99,17 @@ fun buildPinnedRotation(rotation: List<MapRotationEntry>, mode: Int): List<Map<S
     }
 }
 
+/** 统一基准图池：亚眠（征服）。卡服前先归零到此图池以保证初始状态一致。 */
+val AMIENS_CONQUEST_ROTATION: List<Map<String, String>> = listOf(
+    mapOf("gameMode" to "CQ0", "mapName" to "MP_Amiens")
+)
+
+/** 判断服务器当前图池是否已切换为纯亚眠（征服）。 */
+fun isAmiensConquestRotation(state: ServerState): Boolean =
+    state.mapMode.equals("Conquest", ignoreCase = true) &&
+        state.rotation.isNotEmpty() &&
+        state.rotation.all { extractPinnedMapName(it.mapImage).equals("MP_Amiens", ignoreCase = true) }
+
 /**
  * 构造 RSP.updateServer 的请求体，结构与 CardTool 的 serverUpdatePayload 一致。
  * 返回纯 Map，由网络层转为 JSON。

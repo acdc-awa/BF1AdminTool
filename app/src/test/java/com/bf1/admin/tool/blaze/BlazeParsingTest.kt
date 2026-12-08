@@ -82,4 +82,43 @@ class BlazeParsingTest {
         assertEquals("5161504", BlazeParsing.protocolVersionFrom(gameInfo))
         assertEquals("", BlazeParsing.protocolVersionFrom(null))
     }
+
+    @Test
+    fun abnormalProtocolVersionRejectsNonEndingWith4() {
+        assertFalse(BlazeParsing.isAbnormalProtocolVersion("5161504"))
+        assertFalse(BlazeParsing.isAbnormalProtocolVersion(""))
+        assertTrue(BlazeParsing.isAbnormalProtocolVersion("5161505"))
+        assertTrue(BlazeParsing.isAbnormalProtocolVersion("3779779"))
+        assertTrue(AbnormalServerProtocolException("5161505").message.orEmpty().contains("服务器端异常，无法继续"))
+    }
+
+    @Test
+    fun playerRemovedReasonMatchesGidAndPid() {
+        val matching = BlazePacket(
+            method = "GameManager.NotifyPlayerRemoved",
+            type = BlazeCodec.TYPE_RECEIVE_MESSAGE,
+            id = 0,
+            length = 0,
+            error = null,
+            errc = null,
+            data = mapOf("GID  0" to 11626746440999L, "PID  0" to 1007839878566L, "REAS 0" to 18L)
+        )
+        assertEquals(18L, BlazeParsing.playerRemovedReason(matching, 11626746440999L, 1007839878566L))
+        assertNull(BlazeParsing.playerRemovedReason(matching, 999L, 1007839878566L))
+        assertNull(BlazeParsing.playerRemovedReason(matching, 11626746440999L, 999L))
+        assertTrue(BlazeParsing.describeRemovedReason(18L).contains("REAS=18"))
+        assertTrue(BlazeParsing.describeRemovedReason(8L).contains("PLAYER_KICKED"))
+    }
+
+    @Test
+    fun fatalJoinErrorDistinguishesUnrecoverableFromFull() {
+        assertTrue(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_INVALID_GAME_ID"))
+        assertTrue(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_PLAYER_BANNED"))
+        assertTrue(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_GAME_ENTRY_CRITERIA_FAILED"))
+        assertTrue(BlazeClient.isFatalJoinError("AUTH_ERR_INVALID_PASSWORD"))
+        assertTrue(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH"))
+        assertFalse(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_PARTICIPANT_SLOTS_FULL"))
+        assertFalse(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_QUEUE_FULL"))
+        assertFalse(BlazeClient.isFatalJoinError("GAMEMANAGER_ERR_GAME_BUSY"))
+    }
 }
