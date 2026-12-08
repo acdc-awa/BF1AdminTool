@@ -73,12 +73,13 @@ object BlazeParsing {
         gameInfo?.get("VSTR 1")?.toString().orEmpty()
 
     /**
-     * 判断服务端协议版本是否异常：
-     * 正常 PC 服务端协议版本以 "4" 结尾（如 "5161504"）；非 "4" 结尾（如 "5161505"）说明服务端处于异常状态，
-     * 应直接拒绝继续。空字符串（如满员/查询失败未能读到 VSTR）不判异常。
+     * 判断服务端协议版本是否与客户端预期版本（默认 [BlazeClient.DEFAULT_PROTOCOL_VERSION] = "5161504"）不匹配：
+     * 不匹配时说明服务端版本异常，应直接拒绝继续。空字符串（如满员/查询失败未能读到 VSTR）不判异常。
      */
-    fun isAbnormalProtocolVersion(protocolVersion: String): Boolean =
-        protocolVersion.isNotEmpty() && !protocolVersion.endsWith("4")
+    fun isAbnormalProtocolVersion(
+        protocolVersion: String,
+        expectedVersion: String = BlazeClient.DEFAULT_PROTOCOL_VERSION
+    ): Boolean = protocolVersion.isNotEmpty() && protocolVersion != expectedVersion
 
     /**
      * 解析 GameManager.NotifyPlayerRemoved 通知；若匹配指定 [gameId] 与 [personaId]，返回原因码 REAS，否则返回 null。
@@ -542,9 +543,9 @@ class BlazeClient(
 /** Blaze 协议错误（响应结构不符合预期）。 */
 class BlazeProtocolException(message: String) : Exception(message)
 
-/** 服务端协议版本异常（非 4 结尾），应立即中止卡服流程，避免继续重试或破坏图池。 */
+/** 服务端协议版本与客户端预期版本不匹配，应立即中止卡服流程，避免继续重试或破坏图池。 */
 class AbnormalServerProtocolException(val protocolVersion: String) :
-    Exception("服务器端异常，无法继续（协议版本 $protocolVersion 非 4 结尾）")
+    Exception("服务端版本不匹配，无法进行")
 
 private suspend fun <T> CompletableFuture<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     whenComplete { value, error ->

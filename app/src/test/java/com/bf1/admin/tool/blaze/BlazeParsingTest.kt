@@ -84,12 +84,13 @@ class BlazeParsingTest {
     }
 
     @Test
-    fun abnormalProtocolVersionRejectsNonEndingWith4() {
+    fun abnormalProtocolVersionRejectsNonMatchingVersion() {
         assertFalse(BlazeParsing.isAbnormalProtocolVersion("5161504"))
         assertFalse(BlazeParsing.isAbnormalProtocolVersion(""))
         assertTrue(BlazeParsing.isAbnormalProtocolVersion("5161505"))
+        assertTrue(BlazeParsing.isAbnormalProtocolVersion("5161514"))
         assertTrue(BlazeParsing.isAbnormalProtocolVersion("3779779"))
-        assertTrue(AbnormalServerProtocolException("5161505").message.orEmpty().contains("服务器端异常，无法继续"))
+        assertEquals("服务端版本不匹配，无法进行", AbnormalServerProtocolException("5161505").message)
     }
 
     @Test

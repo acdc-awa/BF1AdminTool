@@ -216,7 +216,7 @@ class CardToolService(
         val name = data.gameInfo?.get("GNAM 1")?.toString().orEmpty()
         if (name.isNotEmpty()) log(config, onEvent, "服务器名(GAME): $name")
         if (BlazeParsing.isAbnormalProtocolVersion(data.protocolVersion)) {
-            val msg = "服务器端异常，无法继续（协议版本 ${data.protocolVersion} 非 4 结尾）"
+            val msg = "服务端版本不匹配，无法进行"
             log(config, onEvent, msg, isError = true)
             onEvent(Event.Finished(false, msg))
             return
