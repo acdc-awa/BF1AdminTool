@@ -32,9 +32,11 @@
     <string name="cd_clear_input">清空输入</string>
 
     <!-- 底部导航栏 -->
-    <string name="nav_admin_management">上下管理</string>
+    <string name="nav_admin_management">服务器管理</string>
     <string name="nav_card_tool">卡行动</string>
     <string name="nav_settings">设置</string>
+    <string name="title_admin_subpage">管理员管理</string>
+    <string name="title_server_config">服务器配置</string>
 
     <!-- 顶栏与全局弹窗 (HomeScreen) -->
     <string name="title_account_expired">账号凭证失效</string>
@@ -123,7 +125,7 @@
     <string name="empty_console_logs">暂无运行日志</string>
 
     <!-- 设置模块 (SettingsTab) -->
-    <string name="title_ea_account_center">账号</string>
+    <string name="title_ea_account_center">EA 账号中心</string>
     <string name="badge_authorized">已登录</string>
     <string name="label_account_pid">PID: %1$s</string>
     <string name="btn_credential_details">查看Cookies</string>

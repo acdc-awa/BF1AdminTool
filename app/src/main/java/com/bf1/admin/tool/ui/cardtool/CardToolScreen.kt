@@ -36,7 +36,6 @@ import com.bf1.admin.tool.R
 import com.bf1.admin.tool.cardtool.CardToolConfig
 import com.bf1.admin.tool.cardtool.MODE_PRETTY_NAMES
 import com.bf1.admin.tool.cardtool.MODES
-import com.bf1.admin.tool.ui.common.ServerSelector
 
 private enum class ConfirmTaskType {
     START_CARD,
@@ -119,17 +118,7 @@ fun CardToolScreen(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 服务器选择器
-        ServerSelector(
-            servers = servers,
-            activeServer = activeServer,
-            activeAccount = activeAccount,
-            onServerSelected = { viewModel.switchServer(it) },
-            enabled = !isRunning,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-
+        // 顶栏已整合账号与服务器选择，此处不再重复渲染独立 ServerSelector
         // 未保存 GameID 的警告卡片
         if (!gameIdValid) {
             Surface(

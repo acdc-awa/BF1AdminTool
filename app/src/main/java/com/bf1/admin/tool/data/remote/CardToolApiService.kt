@@ -203,6 +203,7 @@ class CardToolApiService {
         val slots = result.optJSONObject("slots")
         val soldier = slots?.optJSONObject("Soldier")
         val spectator = slots?.optJSONObject("Spectator")
+        val queue = slots?.optJSONObject("Queue")
         return ServerState(
             guid = result.optString("guid"),
             mapMode = result.optString("mapMode"),
@@ -211,12 +212,24 @@ class CardToolApiService {
                 soldierCurrent = soldier?.optInt("current") ?: 0,
                 soldierMax = soldier?.optInt("max") ?: 0,
                 spectatorCurrent = spectator?.optInt("current") ?: 0,
-                spectatorMax = spectator?.optInt("max") ?: 0
+                spectatorMax = spectator?.optInt("max") ?: 0,
+                queueCurrent = queue?.optInt("current") ?: 0,
+                queueMax = queue?.optInt("max") ?: 0
             )
         )
     }
 
-    /** 更新服务器设置/轮换（payload 由 cardtool.buildServerUpdatePayload 构造）。 */
+    /** 查询权威私服配置（含 password / customGameSettings / mapRotations）。 */
+    fun getRspServerFullDetails(sessionId: String, serverId: String): RspServerFullDetails {
+        val result = gatewayRequest(
+            sessionId,
+            "RSP.getServerDetails",
+            JSONObject().apply { put("serverId", serverId) }
+        )
+        return parseRspServerFullDetails(result)
+    }
+
+    /** 更新服务器设置/轮换（payload 由 cardtool.buildServerUpdatePayload 或 ServerConfigValidator 构造）。 */
     fun updateServer(sessionId: String, payload: Map<String, Any?>) {
         gatewayRequest(sessionId, "RSP.updateServer", JSONObject(payload))
     }

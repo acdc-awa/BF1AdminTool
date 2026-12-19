@@ -114,79 +114,86 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
         _lastResult.value = null
         _phase.value = "校准服务器"
         _isRunning.value = true
+        app.isCardToolRunning.value = true
         runJob = viewModelScope.launch(Dispatchers.IO) {
-            val onEvent: (CardToolService.Event) -> Unit = { event ->
-                when (event) {
-                    is CardToolService.Event.Log -> {
-                        appendLog(LogLine(event.message, event.isError))
-                    }
-                    is CardToolService.Event.Phase -> _phase.value = event.phase
-                    is CardToolService.Event.Finished -> {
-                        _isRunning.value = false
-                        _phase.value = null
-                        appendLog(
-                            LogLine(
-                                if (event.success) "完成: ${event.message}" else "失败: ${event.message}",
-                                isError = !event.success
+            try {
+                val onEvent: (CardToolService.Event) -> Unit = { event ->
+                    when (event) {
+                        is CardToolService.Event.Log -> {
+                            appendLog(LogLine(event.message, event.isError))
+                        }
+                        is CardToolService.Event.Phase -> _phase.value = event.phase
+                        is CardToolService.Event.Finished -> {
+                            _isRunning.value = false
+                            app.isCardToolRunning.value = false
+                            _phase.value = null
+                            appendLog(
+                                LogLine(
+                                    if (event.success) "完成: ${event.message}" else "失败: ${event.message}",
+                                    isError = !event.success
+                                )
                             )
-                        )
-                        _lastResult.value = ResultSummary(event.success, event.message)
-                        _message.tryEmit(event.message)
+                            _lastResult.value = ResultSummary(event.success, event.message)
+                            _message.tryEmit(event.message)
+                        }
                     }
                 }
-            }
 
-            if (server == null) {
-                onEvent(CardToolService.Event.Finished(false, "未选择目标服务器，请先在设置中选择服务器"))
-                return@launch
-            }
-
-            if (config.debugLogs) {
-                onEvent(CardToolService.Event.Log("正在校准服务器信息（GameID / GUID）..."))
-            }
-            val calibration = try {
-                serverRefreshService.calibrateForCardTool(server)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: EAApiService.CredentialsExpiredException) {
-                onEvent(CardToolService.Event.Finished(false, "校准失败：EA 凭证已过期，请重新登录"))
-                return@launch
-            } catch (e: Exception) {
-                onEvent(CardToolService.Event.Finished(false, "校准失败：${e.message ?: "未知错误"}"))
-                return@launch
-            }
-
-            when (calibration) {
-                is ServerRefreshResult.Failed -> {
-                    onEvent(CardToolService.Event.Finished(false, "校准服务器失败：${calibration.reason}"))
+                if (server == null) {
+                    onEvent(CardToolService.Event.Finished(false, "未选择目标服务器，请先在设置中选择服务器"))
                     return@launch
                 }
-                is ServerRefreshResult.Success -> {
-                    val latest = calibration.server
-                    val latestGameId = latest.gameId.orEmpty()
-                    if (calibration.gameIdChanged) {
-                        onEvent(
-                            CardToolService.Event.Log(
-                                "GameID 已更新：${server.gameId ?: "无"} → $latestGameId"
-                            )
-                        )
-                    }
-                    if (calibration.serverIdChanged) {
-                        onEvent(
-                            CardToolService.Event.Log(
-                                "ServerID 已更新：${server.serverId} → ${latest.serverId}"
-                            )
-                        )
-                    }
-                    if (calibration.nameChanged) {
-                        onEvent(CardToolService.Event.Log("服务器名称已更新：${latest.serverName}"))
-                    }
-                    if (config.debugLogs && !calibration.gameIdChanged && !calibration.serverIdChanged && !calibration.nameChanged) {
-                        onEvent(CardToolService.Event.Log("校准通过：${latest.serverName} (GameID=$latestGameId)"))
-                    }
-                    onEvent(CardToolService.Event.Phase(nextPhase))
-                    action(config.copy(gameId = latestGameId), onEvent)
+
+                if (config.debugLogs) {
+                    onEvent(CardToolService.Event.Log("正在校准服务器信息（GameID / GUID）..."))
                 }
+                val calibration = try {
+                    serverRefreshService.calibrateForCardTool(server)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: EAApiService.CredentialsExpiredException) {
+                    onEvent(CardToolService.Event.Finished(false, "校准失败：EA 凭证已过期，请重新登录"))
+                    return@launch
+                } catch (e: Exception) {
+                    onEvent(CardToolService.Event.Finished(false, "校准失败：${e.message ?: "未知错误"}"))
+                    return@launch
+                }
+
+                when (calibration) {
+                    is ServerRefreshResult.Failed -> {
+                        onEvent(CardToolService.Event.Finished(false, "校准服务器失败：${calibration.reason}"))
+                        return@launch
+                    }
+                    is ServerRefreshResult.Success -> {
+                        val latest = calibration.server
+                        val latestGameId = latest.gameId.orEmpty()
+                        if (calibration.gameIdChanged) {
+                            onEvent(
+                                CardToolService.Event.Log(
+                                    "GameID 已更新：${server.gameId ?: "无"} → $latestGameId"
+                                )
+                            )
+                        }
+                        if (calibration.serverIdChanged) {
+                            onEvent(
+                                CardToolService.Event.Log(
+                                    "ServerID 已更新：${server.serverId} → ${latest.serverId}"
+                                )
+                            )
+                        }
+                        if (calibration.nameChanged) {
+                            onEvent(CardToolService.Event.Log("服务器名称已更新：${latest.serverName}"))
+                        }
+                        if (config.debugLogs && !calibration.gameIdChanged && !calibration.serverIdChanged && !calibration.nameChanged) {
+                            onEvent(CardToolService.Event.Log("校准通过：${latest.serverName} (GameID=$latestGameId)"))
+                        }
+                        onEvent(CardToolService.Event.Phase(nextPhase))
+                        action(config.copy(gameId = latestGameId), onEvent)
+                    }
+                }
+            } finally {
+                _isRunning.value = false
+                app.isCardToolRunning.value = false
             }
         }
     }
@@ -196,6 +203,7 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
         runJob = null
         if (_isRunning.value) {
             _isRunning.value = false
+            app.isCardToolRunning.value = false
             _phase.value = null
             appendLog(LogLine("已停止", isError = true))
         }
@@ -214,6 +222,7 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         runJob?.cancel()
+        if (_isRunning.value) app.isCardToolRunning.value = false
         super.onCleared()
     }
 

@@ -19,6 +19,8 @@ import com.bf1.admin.tool.data.local.entity.ServerEntity
 import com.bf1.admin.tool.data.remote.EAApiService
 import com.bf1.admin.tool.ui.admin.AdminViewModel
 import com.bf1.admin.tool.ui.cardtool.CardToolScreen
+import com.bf1.admin.tool.ui.common.MinimalLoadingModal
+import com.bf1.admin.tool.ui.common.TopBarContextBadge
 import com.bf1.admin.tool.ui.common.UpdateDialog
 import com.bf1.admin.tool.util.UpdateChecker
 import androidx.compose.ui.res.stringResource
@@ -35,15 +37,20 @@ import kotlinx.coroutines.withContext
 @Composable
 fun HomeScreen(
     onNavigateToLogin: () -> Unit,
-    viewModel: AdminViewModel = viewModel()
+    onNavigateToAdminManagement: () -> Unit,
+    onNavigateToServerConfig: () -> Unit,
+    viewModel: AdminViewModel
 ) {
     val accounts by viewModel.accounts.collectAsState()
     val activeAccount by viewModel.activeAccount.collectAsState()
     val servers by viewModel.servers.collectAsState()
     val activeServer by viewModel.activeServer.collectAsState()
     val adminList by viewModel.adminList.collectAsState()
-    val adminListUiState by viewModel.adminListUiState.collectAsState()
-    val isRefreshingAdminList by viewModel.isRefreshingAdminList.collectAsState()
+    val liveStatus by viewModel.liveStatus.collectAsState()
+    val isLoadingLiveStatus by viewModel.isLoadingLiveStatus.collectAsState()
+    val liveStatusError by viewModel.liveStatusError.collectAsState()
+    val isSwitchingAccount by viewModel.isSwitchingAccount.collectAsState()
+    val isCardToolRunning by viewModel.isCardToolRunning.collectAsState()
     val isRefreshingServers by viewModel.isRefreshingServers.collectAsState()
     val expiredAccount by viewModel.expiredAccount.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -56,17 +63,11 @@ fun HomeScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // 玩家输入（AdminTab 共享）
-    var playerInput by remember { mutableStateOf("") }
-
-    // 弹窗状态
-    var showAccountSwitcher by remember { mutableStateOf(false) }
+    // 弹窗状态（切换账号已收口至顶栏 Popover 与设置页折叠卡片）
     var showAccountDeleteDialog by remember { mutableStateOf(false) }
     var pendingDeleteAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var showServerDeleteDialog by remember { mutableStateOf(false) }
     var pendingDeleteServer by remember { mutableStateOf<ServerEntity?>(null) }
-    var showAdminDeleteDialog by remember { mutableStateOf(false) }
-    var pendingDeleteAdmin by remember { mutableStateOf<EAApiService.AdminInfo?>(null) }
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
 
@@ -134,137 +135,9 @@ fun HomeScreen(
         )
     }
 
-    // 账号切换器
-    if (showAccountSwitcher) {
-        AlertDialog(
-            onDismissRequest = { showAccountSwitcher = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.AccountCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-            },
-            title = {
-                Text(stringResource(R.string.title_switch_account), style = MaterialTheme.typography.headlineSmall)
-            },
-            shape = RoundedCornerShape(28.dp),
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    accounts.forEach { account ->
-                        val isSelected = activeAccount?.id == account.id
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    if (!isSelected) {
-                                        viewModel.switchAccount(account)
-                                    }
-                                    showAccountSwitcher = false
-                                },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            border = if (isSelected) {
-                                androidx.compose.foundation.BorderStroke(
-                                    1.5.dp,
-                                    MaterialTheme.colorScheme.primary
-                                )
-                            } else null
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val letters = account.name.take(2).uppercase()
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = letters,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSecondaryContainer
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = account.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = if (isSelected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal
-                                    )
-                                    if (isSelected) {
-                                        Text(
-                                            text = stringResource(R.string.label_currently_active),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                IconButton(
-                                    onClick = {
-                                        pendingDeleteAccount = account
-                                        showAccountDeleteDialog = true
-                                    },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = stringResource(R.string.cd_remove_account),
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                    OutlinedButton(
-                        onClick = {
-                            showAccountSwitcher = false
-                            onNavigateToLogin()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.btn_add_another_account))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAccountSwitcher = false }) { Text(stringResource(R.string.btn_done)) }
-            }
-        )
+    // 极简切换账号加载 Modal
+    if (isSwitchingAccount) {
+        MinimalLoadingModal(text = "切换中…")
     }
 
     // 删除账号确认
@@ -363,54 +236,6 @@ fun HomeScreen(
         )
     }
 
-    // 移除管理员确认
-    if (showAdminDeleteDialog && pendingDeleteAdmin != null) {
-        AlertDialog(
-            onDismissRequest = {
-                showAdminDeleteDialog = false
-                pendingDeleteAdmin = null
-            },
-            icon = {
-                Icon(
-                    Icons.Default.PersonRemove,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(28.dp)
-                )
-            },
-            title = { Text(stringResource(R.string.title_remove_admin), style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                Text(
-                    stringResource(R.string.msg_confirm_remove_admin, pendingDeleteAdmin?.displayName.orEmpty()),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            shape = RoundedCornerShape(28.dp),
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDeleteAdmin?.let { viewModel.removeAdminFromList(it) }
-                        showAdminDeleteDialog = false
-                        pendingDeleteAdmin = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    )
-                ) { Text(stringResource(R.string.btn_confirm_remove)) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showAdminDeleteDialog = false
-                        pendingDeleteAdmin = null
-                    }
-                ) { Text(stringResource(R.string.btn_cancel)) }
-            }
-        )
-    }
-
     // 更新提醒弹窗
     if (showUpdateDialog && updateInfo != null) {
         UpdateDialog(
@@ -439,55 +264,18 @@ fun HomeScreen(
                     )
                 },
                 actions = {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { showAccountSwitcher = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (activeAccount != null) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = activeAccount?.name?.take(1)?.uppercase() ?: "A",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = activeAccount?.name ?: "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.AccountCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.btn_select_account),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
+                    // 仅在 Tab 0「服务器管理」与 Tab 1「卡行动」显示顶栏合并 Badge；设置页不挂载
+                    if (selectedTab != 2) {
+                        TopBarContextBadge(
+                            accounts = accounts,
+                            activeAccount = activeAccount,
+                            servers = servers,
+                            activeServer = activeServer,
+                            locked = isCardToolRunning,
+                            onSelectAccount = { viewModel.switchAccount(it) },
+                            onSelectServer = { viewModel.switchServer(it) },
+                            modifier = Modifier.padding(end = 12.dp)
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -523,28 +311,20 @@ fun HomeScreen(
         }
     ) { padding ->
         when (selectedTab) {
-            0 -> AdminManagementTab(
+            0 -> ServerHubTab(
                 modifier = Modifier
                     .padding(padding)
                     .consumeWindowInsets(padding),
-                servers = servers,
-                activeServer = activeServer,
                 activeAccount = activeAccount,
-                adminList = adminList,
-                isRefreshingAdminList = isRefreshingAdminList,
-                isLoading = isLoading,
-                uiState = adminListUiState,
-                onNavigateToLogin = onNavigateToLogin,
-                onSwitchServer = { viewModel.switchServer(it) },
-                onRefreshAdminList = { viewModel.loadAdminList() },
-                onAddAdmin = { viewModel.executeAdminAction(it, true) },
-                onRemoveAdmin = { viewModel.executeAdminAction(it, false) },
-                onDeleteAdmin = { admin ->
-                    pendingDeleteAdmin = admin
-                    showAdminDeleteDialog = true
-                },
-                playerInput = playerInput,
-                onPlayerInputChange = { playerInput = it }
+                activeServer = activeServer,
+                liveStatus = liveStatus,
+                isLoadingStatus = isLoadingLiveStatus,
+                statusError = liveStatusError,
+                adminCount = adminList.size,
+                onRefreshStatus = { viewModel.loadLiveStatus() },
+                onOpenAdminManagement = onNavigateToAdminManagement,
+                onOpenServerConfig = onNavigateToServerConfig,
+                onNavigateToLogin = onNavigateToLogin
             )
             1 -> CardToolScreen(
                 modifier = Modifier
@@ -553,6 +333,7 @@ fun HomeScreen(
             )
             2 -> SettingsTab(
                 modifier = Modifier.padding(padding),
+                accounts = accounts,
                 activeAccount = activeAccount,
                 decryptedCredentials = decryptedCredentials,
                 servers = servers,
@@ -562,7 +343,11 @@ fun HomeScreen(
                 lookupServerId = lookupServerId,
                 isLookingUpServer = isLookingUpServer,
                 lookupError = lookupError,
-                onShowAccountSwitcher = { showAccountSwitcher = it },
+                onSwitchAccount = { viewModel.switchAccount(it) },
+                onRequestDeleteAccount = { account ->
+                    pendingDeleteAccount = account
+                    showAccountDeleteDialog = true
+                },
                 onShowServerDeleteDialog = { showServerDeleteDialog = it },
                 onPendingDeleteServer = { pendingDeleteServer = it },
                 onNavigateToLogin = onNavigateToLogin,

@@ -1,6 +1,10 @@
 package com.bf1.admin.tool.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,6 +42,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsTab(
     modifier: Modifier = Modifier,
+    accounts: List<AccountEntity>,
     activeAccount: AccountEntity?,
     decryptedCredentials: AdminViewModel.DecryptedCredentials?,
     servers: List<ServerEntity>,
@@ -47,7 +52,8 @@ fun SettingsTab(
     lookupServerId: String?,
     isLookingUpServer: Boolean,
     lookupError: String?,
-    onShowAccountSwitcher: (Boolean) -> Unit,
+    onSwitchAccount: (AccountEntity) -> Unit,
+    onRequestDeleteAccount: (AccountEntity) -> Unit,
     onShowServerDeleteDialog: (Boolean) -> Unit,
     onPendingDeleteServer: (ServerEntity?) -> Unit,
     onNavigateToLogin: () -> Unit,
@@ -67,6 +73,8 @@ fun SettingsTab(
     // 弹窗
     var showAddServerDialog by remember { mutableStateOf(false) }
     var showAccountDetailDialog by remember { mutableStateOf(false) }
+    // 仿 Google 多账户折叠卡片状态（默认收起）
+    var accountsExpanded by remember { mutableStateOf(false) }
 
     // ── 更新弹窗 ──
     if (showUpdateDialog && updateCheckResult != null) {
@@ -150,22 +158,30 @@ fun SettingsTab(
                 Spacer(Modifier.height(14.dp))
 
                 if (activeAccount != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val otherAccounts = accounts.filter { it.id != activeAccount.id }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { accountsExpanded = !accountsExpanded }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(46.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = activeAccount.name.take(2).uppercase(),
                                     color = MaterialTheme.colorScheme.onPrimary,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = activeAccount.name,
@@ -187,32 +203,142 @@ fun SettingsTab(
                                 )
                             }
                         }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (accountsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = stringResource(if (accountsExpanded) R.string.cd_collapse else R.string.cd_expand),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
 
-                    Spacer(Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    AnimatedVisibility(
+                        visible = accountsExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
                     ) {
-                        FilledTonalButton(
-                            onClick = { showAccountDetailDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Key, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_credential_details), fontWeight = FontWeight.SemiBold)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            if (otherAccounts.isNotEmpty()) {
+                                Text(
+                                    text = "其他账号（点击切换）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                otherAccounts.forEach { other ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                accountsExpanded = false
+                                                onSwitchAccount(other)
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = other.name.take(2).uppercase(),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = other.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.label_account_pid, other.personaId),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onRequestDeleteAccount(other) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = stringResource(R.string.cd_remove_account),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    accountsExpanded = false
+                                    onNavigateToLogin()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.btn_add_another_account))
+                            }
+                            TextButton(
+                                onClick = {
+                                    accountsExpanded = false
+                                    onRequestDeleteAccount(activeAccount)
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("移除当前账号", style = MaterialTheme.typography.labelMedium)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         }
-                        OutlinedButton(
-                            onClick = { onShowAccountSwitcher(true) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.btn_switch_account), fontWeight = FontWeight.SemiBold)
-                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    FilledTonalButton(
+                        onClick = { showAccountDetailDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Key, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_credential_details), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     Text(
@@ -222,13 +348,13 @@ fun SettingsTab(
                     )
                     Spacer(Modifier.height(14.dp))
                     Button(
-                        onClick = { onShowAccountSwitcher(true) },
+                        onClick = onNavigateToLogin,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.AccountCircle, null, Modifier.size(18.dp))
+                        Icon(Icons.Default.Login, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.btn_select_account), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.btn_login_add_ea_account), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -36,7 +36,6 @@ import androidx.compose.ui.res.stringResource
 import com.bf1.admin.tool.R
 import com.bf1.admin.tool.data.remote.EAApiService
 import com.bf1.admin.tool.ui.admin.AdminViewModel
-import com.bf1.admin.tool.ui.common.ServerSelector
 
 /**
  * Tab 0: 管理员管理 (Material 3 规范顶级质感)。
@@ -81,23 +80,6 @@ fun AdminManagementTab(
     val isKeyboardVisible by remember(imeBottom) { derivedStateOf { imeBottom > 0 } }
 
     Column(modifier = modifier.fillMaxSize().animateContentSize()) {
-        // ═══════ 服务器选择器（键盘弹起时收起）═══════
-        AnimatedVisibility(
-            visible = !isKeyboardVisible,
-            enter = expandVertically(),
-            exit = shrinkVertically()
-        ) {
-            ServerSelector(
-                servers = servers,
-                activeServer = activeServer,
-                activeAccount = activeAccount,
-                onServerSelected = onSwitchServer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-            )
-        }
-
         // ═══════ 管理员列表表头（M3 芯片风格）═══════
         Row(
             modifier = Modifier

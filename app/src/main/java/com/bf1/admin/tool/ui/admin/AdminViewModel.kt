@@ -10,6 +10,8 @@ import com.bf1.admin.tool.data.remote.EAApiService
 import com.bf1.admin.tool.data.repository.ServerRefreshService
 import com.bf1.admin.tool.data.repository.ServerRepository
 import com.bf1.admin.tool.data.session.PlayerResolveSource
+import com.bf1.admin.tool.serverconfig.LiveServerStatus
+import com.bf1.admin.tool.serverconfig.ServerConfigService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -22,6 +24,10 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val adminRepo = app.adminRepository
     private val credentialManager = app.credentialManager
     private val serverRefreshService: ServerRefreshService = app.serverRefreshService
+    private val serverConfigService: ServerConfigService = app.serverConfigService
+
+    /** 卡行动运行态（跨页锁定顶栏切换 Badge 与服务器配置更新）。 */
+    val isCardToolRunning: StateFlow<Boolean> = app.isCardToolRunning.asStateFlow()
 
     val accounts: StateFlow<List<AccountEntity>> = accountRepo.allAccounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -70,6 +76,20 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isRefreshingServers = MutableStateFlow(false)
     val isRefreshingServers: StateFlow<Boolean> = _isRefreshingServers.asStateFlow()
+
+    // ── 切换账号加载中 Modal（极简「切换中…」）──
+    private val _isSwitchingAccount = MutableStateFlow(false)
+    val isSwitchingAccount: StateFlow<Boolean> = _isSwitchingAccount.asStateFlow()
+
+    // ── Hub 首页实时服务器状态摘要卡 ──
+    private val _liveStatus = MutableStateFlow<LiveServerStatus?>(null)
+    val liveStatus: StateFlow<LiveServerStatus?> = _liveStatus.asStateFlow()
+
+    private val _isLoadingLiveStatus = MutableStateFlow(false)
+    val isLoadingLiveStatus: StateFlow<Boolean> = _isLoadingLiveStatus.asStateFlow()
+
+    private val _liveStatusError = MutableStateFlow<String?>(null)
+    val liveStatusError: StateFlow<String?> = _liveStatusError.asStateFlow()
 
     // ── 凭证查看 ──
     data class DecryptedCredentials(val remid: String, val sid: String)
@@ -149,11 +169,14 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 if (server != null) {
                     try {
                         initSession(account)
+                        loadLiveStatus(server)
                         loadAdminList(isInitial = true)
                     } catch (e: Exception) {
                         _adminListUiState.value = classifyError(e)
                     }
                 } else {
+                    _liveStatus.value = null
+                    _liveStatusError.value = null
                     _adminListUiState.value = AdminListUiState.NoServer
                 }
             } else {
@@ -162,26 +185,113 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 切换账号：弹出极简「切换中…」Modal，后台完成：
+     * 1) 刷新会话凭证 → 2) 读取新账号绑定服务器并默认选中第一个（不记忆上次）→
+     * 3) 预加载该服务器实时状态与管理员列表。
+     */
     fun switchAccount(account: AccountEntity) {
+        if (_isSwitchingAccount.value) return
         viewModelScope.launch {
-            accountRepo.switchActive(account.id)
-            _activeAccount.value = account
-            val server = serverRepo.getActiveByOwner(account.personaId)
-            _activeServer.value = server
-            // 切换账号后静默按需刷新新账号的服务器元数据（带 30 分钟冷却）
-            launchSilentServerRefresh(account)
-            if (server != null) {
-                _adminListUiState.value = AdminListUiState.Loading
-                try {
+            _isSwitchingAccount.value = true
+            try {
+                accountRepo.switchActive(account.id)
+                _activeAccount.value = account
+                _liveStatus.value = null
+                _liveStatusError.value = null
+                _adminList.value = emptyList()
+
+                // 静默触发服务器元数据按需刷新
+                launchSilentServerRefresh(account)
+
+                // 验证并刷新账号 session
+                val sessionOk = try {
                     initSession(account)
-                    loadAdminList(isInitial = true)
+                    true
                 } catch (e: Exception) {
                     _adminListUiState.value = classifyError(e)
+                    false
                 }
-            } else {
-                _adminList.value = emptyList()
-                _adminListUiState.value = AdminListUiState.NoServer
+
+                // 默认选中第一个服务器（不记忆上次选中项）
+                val ownedServers = withContext(Dispatchers.IO) {
+                    serverRepo.getServersByOwnerOnce(account.personaId)
+                }
+                val firstServer = ownedServers.firstOrNull()
+                if (firstServer != null) {
+                    withContext(Dispatchers.IO) {
+                        serverRepo.switchActive(account.personaId, firstServer.id)
+                    }
+                    _activeServer.value = firstServer.copy(isActive = true)
+                    if (sessionOk) {
+                        _adminListUiState.value = AdminListUiState.Loading
+                        runCatching { fetchAndApplyLiveStatus(firstServer) }
+                        runCatching { fetchAndApplyAdminList(firstServer) }
+                    }
+                } else {
+                    _activeServer.value = null
+                    _adminList.value = emptyList()
+                    _adminListUiState.value = AdminListUiState.NoServer
+                }
+            } finally {
+                _isSwitchingAccount.value = false
             }
+        }
+    }
+
+    /** 手动或按需刷新 Hub 首页实时服务器状态摘要卡。 */
+    fun loadLiveStatus(target: ServerEntity? = _activeServer.value) {
+        val server = target ?: run {
+            _liveStatus.value = null
+            _liveStatusError.value = null
+            return
+        }
+        viewModelScope.launch {
+            fetchAndApplyLiveStatus(server)
+        }
+    }
+
+    private suspend fun fetchAndApplyLiveStatus(server: ServerEntity) {
+        _isLoadingLiveStatus.value = true
+        _liveStatusError.value = null
+        try {
+            val status = serverConfigService.fetchLiveStatus(server)
+            // 仅在仍为当前活跃服务器时回写，避免切换竞态覆盖
+            if (_activeServer.value?.id == server.id) {
+                _liveStatus.value = status
+            }
+        } catch (e: EAApiService.CredentialsExpiredException) {
+            _expiredAccount.value = _activeAccount.value
+            if (_activeServer.value?.id == server.id) {
+                _liveStatusError.value = "登录凭证已过期"
+            }
+        } catch (e: Exception) {
+            if (_activeServer.value?.id == server.id) {
+                _liveStatusError.value = e.message ?: "无法获取实时状态"
+            }
+        } finally {
+            _isLoadingLiveStatus.value = false
+        }
+    }
+
+    private suspend fun fetchAndApplyAdminList(server: ServerEntity) {
+        _isRefreshingAdminList.value = true
+        try {
+            val list = withSessionRetry { sessionId ->
+                withContext(Dispatchers.IO) {
+                    adminRepo.getAdminList(sessionId, server.serverId)
+                }
+            }
+            if (_activeServer.value?.id == server.id) {
+                _adminList.value = list
+                _adminListUiState.value = AdminListUiState.Success(list)
+            }
+        } catch (e: Exception) {
+            if (_activeServer.value?.id == server.id) {
+                _adminListUiState.value = classifyError(e)
+            }
+        } finally {
+            _isRefreshingAdminList.value = false
         }
     }
 
@@ -236,6 +346,9 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             val account = _activeAccount.value ?: return@launch
             serverRepo.switchActive(account.personaId, server.id)
             _activeServer.value = server
+            _liveStatus.value = null
+            _liveStatusError.value = null
+            loadLiveStatus(server)
             loadAdminList(isInitial = true)
         }
     }

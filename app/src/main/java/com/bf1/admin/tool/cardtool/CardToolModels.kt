@@ -196,7 +196,9 @@ data class ServerSlots(
     val soldierCurrent: Int,
     val soldierMax: Int,
     val spectatorCurrent: Int,
-    val spectatorMax: Int
+    val spectatorMax: Int,
+    val queueCurrent: Int = 0,
+    val queueMax: Int = 0
 ) {
     val occupied: Int get() = soldierCurrent + spectatorCurrent
 }
