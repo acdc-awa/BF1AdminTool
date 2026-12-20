@@ -588,7 +588,19 @@ class EAApiService {
         }
     }
 
-    fun getAdminList(sessionId: String, serverId: String): List<AdminInfo> {
+    fun getAdminList(sessionId: String, serverId: String): List<AdminInfo> =
+        getAdminAndVipList(sessionId, serverId).admins
+
+    fun getVipList(sessionId: String, serverId: String): List<AdminInfo> =
+        getAdminAndVipList(sessionId, serverId).vips
+
+    /** 一次 RSP.getServerDetails 同时解析管理员与 VIP 列表，减少冗余 RPC。 */
+    data class ServerMemberLists(
+        val admins: List<AdminInfo>,
+        val vips: List<AdminInfo>
+    )
+
+    fun getAdminAndVipList(sessionId: String, serverId: String): ServerMemberLists {
         val body = JSONObject().apply {
             put("jsonrpc", "2.0")
             put("method", "RSP.getServerDetails")
@@ -610,38 +622,62 @@ class EAApiService {
 
         client.newCall(request).execute().use { response ->
             val respBody = response.body?.string()
-                ?: throw Exception("Empty response getting admin list")
+                ?: throw Exception("Empty response getting server details")
             val json = JSONObject(respBody)
+            if (json.has("error")) {
+                val err = json.getJSONObject("error")
+                throw GatewayError(err.optInt("code"), err.optString("message"), "RSP.getServerDetails")
+            }
             val result = json.optJSONObject("result")
                 ?: throw Exception("No result: $respBody")
-            val admins = result.optJSONArray("adminList") ?: return emptyList()
-
-            val list = mutableListOf<AdminInfo>()
-            for (i in 0 until admins.length()) {
-                val a = admins.getJSONObject(i)
-                val personaId = jsonOptString(a, "personaId") ?: continue
-                list.add(
-                    AdminInfo(
-                        personaId = personaId,
-                        displayName = a.optString("displayName"),
-                        avatar = a.optString("avatar")
-                    )
-                )
-            }
-            return list
+            return ServerMemberLists(
+                admins = parseMemberArray(result.optJSONArray("adminList")),
+                vips = parseMemberArray(result.optJSONArray("vipList"))
+            )
         }
     }
 
+    private fun parseMemberArray(arr: org.json.JSONArray?): List<AdminInfo> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<AdminInfo>()
+        for (i in 0 until arr.length()) {
+            val a = arr.getJSONObject(i)
+            val personaId = jsonOptString(a, "personaId") ?: continue
+            list.add(
+                AdminInfo(
+                    personaId = personaId,
+                    displayName = a.optString("displayName"),
+                    avatar = a.optString("avatar")
+                )
+            )
+        }
+        return list
+    }
+
     fun addAdmin(sessionId: String, serverId: String, personaId: String): String {
-        return adminRpcCall(sessionId, "RSP.addServerAdmin", serverId, personaId)
+        return rspMemberRpcCall(sessionId, "RSP.addServerAdmin", serverId, "personaId", personaId)
     }
 
     fun removeAdmin(sessionId: String, serverId: String, personaId: String): String {
-        return adminRpcCall(sessionId, "RSP.removeServerAdmin", serverId, personaId)
+        return rspMemberRpcCall(sessionId, "RSP.removeServerAdmin", serverId, "personaId", personaId)
     }
 
-    private fun adminRpcCall(
-        sessionId: String, method: String, serverId: String, personaId: String
+    /** 添加服务器 VIP：EA 网关该接口接收 personaName（玩家名）而非 personaId。 */
+    fun addVip(sessionId: String, serverId: String, personaName: String): String {
+        return rspMemberRpcCall(sessionId, "RSP.addServerVip", serverId, "personaName", personaName)
+    }
+
+    /** 移除服务器 VIP：接收 personaId。 */
+    fun removeVip(sessionId: String, serverId: String, personaId: String): String {
+        return rspMemberRpcCall(sessionId, "RSP.removeServerVip", serverId, "personaId", personaId)
+    }
+
+    private fun rspMemberRpcCall(
+        sessionId: String,
+        method: String,
+        serverId: String,
+        targetKey: String,
+        targetValue: String
     ): String {
         val body = JSONObject().apply {
             put("jsonrpc", "2.0")
@@ -649,7 +685,7 @@ class EAApiService {
             put("params", JSONObject().apply {
                 put("game", "tunguska")
                 put("serverId", serverId)
-                put("personaId", personaId)
+                put(targetKey, targetValue)
             })
             put("id", UUID.randomUUID().toString())
         }
@@ -669,7 +705,13 @@ class EAApiService {
             val json = JSONObject(respBody)
             if (json.has("error")) {
                 val error = json.getJSONObject("error")
-                throw Exception("API error: ${error.optString("message", respBody)}")
+                val rawMsg = error.optString("message", respBody)
+                val friendly = when {
+                    rawMsg.contains("RspErrServerVipMax") -> "服务器 VIP 已满"
+                    rawMsg.contains("RspErrServerAdminMax") -> "服务器管理员已满"
+                    else -> "API error: $rawMsg"
+                }
+                throw Exception(friendly)
             }
             return json.optJSONObject("result")?.toString() ?: "success"
         }

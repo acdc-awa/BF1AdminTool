@@ -9,10 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,22 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -46,61 +37,8 @@ import com.bf1.admin.tool.data.local.entity.AccountEntity
 import com.bf1.admin.tool.data.local.entity.ServerEntity
 
 /**
- * 一体闭合 Path 带顶部小尖角的气泡形状（尖角精准对齐右上角触发箭头，零接缝）。
- */
-class CaretPopoverShape(
-    private val cornerRadius: Dp = 12.dp,
-    private val caretWidth: Dp = 14.dp,
-    private val caretHeight: Dp = 8.dp,
-    private val caretOffsetFromRight: Dp = 22.dp
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        val path = buildCaretPopoverPath(size, density, cornerRadius, caretWidth, caretHeight, caretOffsetFromRight)
-        return Outline.Generic(path)
-    }
-}
-
-private fun buildCaretPopoverPath(
-    size: Size,
-    density: Density,
-    cornerRadius: Dp,
-    caretWidth: Dp,
-    caretHeight: Dp,
-    caretOffsetFromRight: Dp
-): Path = with(density) {
-    val w = size.width
-    val h = size.height
-    val r = cornerRadius.toPx().coerceAtMost(minOf(w, h) / 4f)
-    val ch = caretHeight.toPx()
-    val halfW = caretWidth.toPx() / 2f
-    val tipR = 1.5.dp.toPx()
-    val cx = (w - caretOffsetFromRight.toPx()).coerceIn(r + halfW + 2f, w - r - halfW - 2f)
-
-    Path().apply {
-        moveTo(r, ch)
-        lineTo(cx - halfW, ch)
-        lineTo(cx - tipR, tipR)
-        quadraticTo(cx, 0f, cx + tipR, tipR)
-        lineTo(cx + halfW, ch)
-        lineTo(w - r, ch)
-        quadraticTo(w, ch, w, ch + r)
-        lineTo(w, h - r)
-        quadraticTo(w, h, w - r, h)
-        lineTo(r, h)
-        quadraticTo(0f, h, 0f, h - r)
-        lineTo(0f, ch + r)
-        quadraticTo(0f, ch, r, ch)
-        close()
-    }
-}
-
-/**
  * 顶栏单行合并 Badge（仅挂载在 Tab 0「服务器管理」与 Tab 1「卡行动」）：
- * `[2字符头像] [服务器名前缀…] [▾/▴/🔒]`，点击向下展开一体尖角 Popover。
+ * `[2字符头像] [服务器名前缀…] [⌄/⌃/🔒]`，点击向下展开无尖角右对齐悬浮菜单（方向 B）。
  */
 @Composable
 fun TopBarContextBadge(
@@ -131,20 +69,21 @@ fun TopBarContextBadge(
 
     val badgeFill = when {
         locked -> MaterialTheme.colorScheme.surfaceContainer
-        expanded -> MaterialTheme.colorScheme.surfaceContainerHighest
+        expanded -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
-    val badgeBorderColor = if (isEmpty) {
-        MaterialTheme.colorScheme.outline
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
+    val badgeBorderColor = when {
+        expanded && !locked -> MaterialTheme.colorScheme.primary
+        isEmpty -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
+    val badgeBorderWidth = if (expanded && !locked) 1.5.dp else 1.dp
 
     Box(modifier = modifier) {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = badgeFill,
-            border = BorderStroke(1.dp, badgeBorderColor),
+            border = BorderStroke(badgeBorderWidth, badgeBorderColor),
             modifier = Modifier
                 .height(34.dp)
                 .alpha(if (locked) 0.78f else 1f)
@@ -194,22 +133,25 @@ fun TopBarContextBadge(
                 Icon(
                     imageVector = when {
                         locked -> Icons.Default.Lock
-                        expanded -> Icons.Default.ArrowDropUp
-                        else -> Icons.Default.ArrowDropDown
+                        expanded -> Icons.Default.KeyboardArrowUp
+                        else -> Icons.Default.KeyboardArrowDown
                     },
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(if (locked) 13.dp else 18.dp)
+                    tint = if (expanded && !locked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(if (locked) 13.dp else 20.dp)
                 )
             }
         }
 
         if (expanded && !locked) {
-            val popOffsetX = with(density) { 6.dp.roundToPx() }
-            val popOffsetY = with(density) { 37.dp.roundToPx() } // 34dp badge + 3dp airy gap
+            val popOffsetY = with(density) { 42.dp.roundToPx() } // 34dp badge + 8dp 呼吸间隙，右边缘精准对齐
             Popup(
                 alignment = Alignment.TopEnd,
-                offset = IntOffset(x = popOffsetX, y = popOffsetY),
+                offset = IntOffset(x = 0, y = popOffsetY),
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(focusable = true)
             ) {
@@ -245,20 +187,7 @@ private fun ContextPopoverContent(
     onSelectAccount: (AccountEntity) -> Unit,
     onSelectServer: (ServerEntity) -> Unit
 ) {
-    val caretHeight = 8.dp
-    val cornerRadius = 12.dp
-    val caretWidth = 14.dp
-    // 右侧触发箭头中心距 Popover 右边缘 ≈ 6dp(Popup右移) + 6dp(Badge右padding) + 9dp(18dp图标半径) = 21dp
-    val caretOffsetFromRight = 21.dp
-    val shape = remember {
-        CaretPopoverShape(
-            cornerRadius = cornerRadius,
-            caretWidth = caretWidth,
-            caretHeight = caretHeight,
-            caretOffsetFromRight = caretOffsetFromRight
-        )
-    }
-    val density = LocalDensity.current
+    val shape = RoundedCornerShape(16.dp)
     val borderColor = MaterialTheme.colorScheme.outlineVariant
     val bgColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
@@ -269,21 +198,18 @@ private fun ContextPopoverContent(
         if (active != null) listOf(active) + others else others
     }
 
-    Box(
+    Surface(
         modifier = Modifier
             .width(240.dp)
-            .shadow(elevation = 16.dp, shape = shape, clip = false)
-            .background(color = bgColor, shape = shape)
-            .drawBehind {
-                val p = buildCaretPopoverPath(size, density, cornerRadius, caretWidth, caretHeight, caretOffsetFromRight)
-                drawPath(path = p, color = borderColor, style = Stroke(width = 1.dp.toPx()))
-            }
-            .clip(shape)
+            .shadow(elevation = 14.dp, shape = shape, clip = false),
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = caretHeight + 10.dp, bottom = 10.dp, start = 8.dp, end = 8.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp)
                 .heightIn(max = 420.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -501,7 +427,7 @@ fun ReadOnlyContextRow(
                 .background(MaterialTheme.colorScheme.primary)
         )
         Text(
-            text = "当前：${accountName ?: "未登录"} · ${serverName ?: "未选择服务器"}（只读）",
+            text = "当前：${serverName ?: "未选择服务器"}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

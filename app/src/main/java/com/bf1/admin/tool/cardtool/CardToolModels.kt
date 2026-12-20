@@ -208,5 +208,24 @@ data class ServerState(
     val guid: String,
     val mapMode: String,
     val rotation: List<MapRotationEntry>,
-    val slots: ServerSlots
-)
+    val slots: ServerSlots,
+    val mapName: String = "",
+    val mapNamePretty: String = "",
+    val mapImageUrl: String = ""
+) {
+    /** 当前正在运行的地图代码（优先顶层 mapName / mapImageUrl，不再误取 rotation[0]）。 */
+    val currentMapCode: String
+        get() {
+            if (mapName.startsWith("MP_", ignoreCase = true)) {
+                return mapName.replace("MP_Shoveltown", "MP_ShovelTown", ignoreCase = true)
+            }
+            if (mapImageUrl.isNotBlank()) {
+                val extracted = extractPinnedMapName(mapImageUrl)
+                if (extracted.startsWith("MP_", ignoreCase = true)) return extracted
+            }
+            return rotation.firstOrNull()?.mapImage
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::extractPinnedMapName)
+                .orEmpty()
+        }
+}

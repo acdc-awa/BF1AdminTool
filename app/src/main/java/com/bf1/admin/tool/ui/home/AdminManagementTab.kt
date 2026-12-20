@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -59,8 +61,13 @@ fun AdminManagementTab(
     onRemoveAdmin: (String) -> Unit,
     onDeleteAdmin: (EAApiService.AdminInfo) -> Unit,
     playerInput: String,
-    onPlayerInputChange: (String) -> Unit
+    onPlayerInputChange: (String) -> Unit,
+    isVipMode: Boolean = false
 ) {
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val vipAccentColor = if (isDarkTheme) Color(0xFFF5C451) else Color(0xFF8C5E00)
+    val vipContainerColor = if (isDarkTheme) Color(0xFF3B2F10) else Color(0xFFFFF0C2)
+    val vipOnAccentColor = if (isDarkTheme) Color(0xFF382800) else Color.White
     // ═══════ 搜索过滤 ═══════
     val filteredAdminList = remember(adminList, playerInput) {
         if (playerInput.isBlank()) {
@@ -88,7 +95,7 @@ fun AdminManagementTab(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = stringResource(R.string.title_admin_list),
+                text = if (isVipMode) "VIP 列表" else stringResource(R.string.title_admin_list),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -96,7 +103,7 @@ fun AdminManagementTab(
             Spacer(Modifier.width(8.dp))
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = if (isVipMode) vipContainerColor else MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.padding(vertical = 2.dp)
             ) {
                 val countText = if (filteredAdminList.size != adminList.size) {
@@ -108,7 +115,7 @@ fun AdminManagementTab(
                     text = countText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = if (isVipMode) vipAccentColor else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
@@ -154,7 +161,7 @@ fun AdminManagementTab(
                                 )
                                 Spacer(Modifier.height(16.dp))
                                 Text(
-                                    text = stringResource(R.string.status_syncing_admin_list),
+                                    text = if (isVipMode) "正在同步 VIP 列表…" else stringResource(R.string.status_syncing_admin_list),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -422,7 +429,11 @@ fun AdminManagementTab(
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Text(
-                                    text = stringResource(if (playerInput.isNotBlank()) R.string.empty_no_matching_admin else R.string.empty_no_admin_in_server),
+                                    text = if (isVipMode) {
+                                        if (playerInput.isNotBlank()) "未找到匹配的 VIP" else "当前服务器暂无 VIP"
+                                    } else {
+                                        stringResource(if (playerInput.isNotBlank()) R.string.empty_no_matching_admin else R.string.empty_no_admin_in_server)
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -439,7 +450,9 @@ fun AdminManagementTab(
                         items(filteredAdminList, key = { it.personaId }) { admin ->
                             AdminCard(
                                 admin = admin,
-                                onDelete = { onDeleteAdmin(admin) }
+                                onDelete = { onDeleteAdmin(admin) },
+                                isVipMode = isVipMode,
+                                vipAccentColor = vipAccentColor
                             )
                         }
                     }
@@ -455,14 +468,17 @@ fun AdminManagementTab(
             )
         }
 
-        // ═══════ 增减管理员操作栏（固定底部）═══════
+        // ═══════ 增减管理员/VIP 操作栏（固定底部）═══════
         AdminActionBar(
             modifier = Modifier.imePadding(),
             playerInput = playerInput,
             onInputChange = onPlayerInputChange,
             isLoading = isLoading,
             onAddAdmin = { onAddAdmin(playerInput) },
-            onRemoveAdmin = { onRemoveAdmin(playerInput) }
+            onRemoveAdmin = { onRemoveAdmin(playerInput) },
+            isVipMode = isVipMode,
+            vipAccentColor = vipAccentColor,
+            vipOnAccentColor = vipOnAccentColor
         )
     }
 }
@@ -475,7 +491,9 @@ fun AdminManagementTab(
 @Composable
 private fun AdminCard(
     admin: EAApiService.AdminInfo,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    isVipMode: Boolean = false,
+    vipAccentColor: Color = Color(0xFFF5C451)
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -513,7 +531,7 @@ private fun AdminCard(
                         text = admin.displayName.take(2).uppercase(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color = if (isVipMode) vipAccentColor else MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
@@ -588,7 +606,10 @@ private fun AdminActionBar(
     onInputChange: (String) -> Unit,
     isLoading: Boolean,
     onAddAdmin: () -> Unit,
-    onRemoveAdmin: () -> Unit
+    onRemoveAdmin: () -> Unit,
+    isVipMode: Boolean = false,
+    vipAccentColor: Color = Color(0xFFF5C451),
+    vipOnAccentColor: Color = Color(0xFF382800)
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -655,18 +676,29 @@ private fun AdminActionBar(
                     onClick = onAddAdmin,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp),
-                    enabled = !isLoading && playerInput.isNotBlank()
+                    enabled = !isLoading && playerInput.isNotBlank(),
+                    colors = if (isVipMode) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = vipAccentColor,
+                            contentColor = vipOnAccentColor
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    }
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
                             Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = if (isVipMode) vipOnAccentColor else MaterialTheme.colorScheme.onPrimary
                         )
                     } else {
                         Icon(Icons.Default.PersonAdd, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.btn_add_admin), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isVipMode) "添加 VIP" else stringResource(R.string.btn_add_admin),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
@@ -688,7 +720,10 @@ private fun AdminActionBar(
                     } else {
                         Icon(Icons.Default.PersonRemove, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.btn_remove_admin), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isVipMode) "移除 VIP" else stringResource(R.string.btn_remove_admin),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

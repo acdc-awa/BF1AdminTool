@@ -74,6 +74,16 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val _isRefreshingAdminList = MutableStateFlow(false)
     val isRefreshingAdminList: StateFlow<Boolean> = _isRefreshingAdminList.asStateFlow()
 
+    // ── VIP 列表（与管理员共享 RSP.getServerDetails 一次拉取，同步更新 Hub 计数）──
+    private val _vipList = MutableStateFlow<List<EAApiService.AdminInfo>>(emptyList())
+    val vipList: StateFlow<List<EAApiService.AdminInfo>> = _vipList.asStateFlow()
+
+    private val _vipListUiState = MutableStateFlow<AdminListUiState>(AdminListUiState.Loading)
+    val vipListUiState: StateFlow<AdminListUiState> = _vipListUiState.asStateFlow()
+
+    private val _isRefreshingVipList = MutableStateFlow(false)
+    val isRefreshingVipList: StateFlow<Boolean> = _isRefreshingVipList.asStateFlow()
+
     private val _isRefreshingServers = MutableStateFlow(false)
     val isRefreshingServers: StateFlow<Boolean> = _isRefreshingServers.asStateFlow()
 
@@ -225,6 +235,7 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     _activeServer.value = firstServer.copy(isActive = true)
                     if (sessionOk) {
                         _adminListUiState.value = AdminListUiState.Loading
+                        _vipListUiState.value = AdminListUiState.Loading
                         runCatching { fetchAndApplyLiveStatus(firstServer) }
                         runCatching { fetchAndApplyAdminList(firstServer) }
                     }
@@ -232,6 +243,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     _activeServer.value = null
                     _adminList.value = emptyList()
                     _adminListUiState.value = AdminListUiState.NoServer
+                    _vipList.value = emptyList()
+                    _vipListUiState.value = AdminListUiState.NoServer
                 }
             } finally {
                 _isSwitchingAccount.value = false
@@ -276,22 +289,28 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun fetchAndApplyAdminList(server: ServerEntity) {
         _isRefreshingAdminList.value = true
+        _isRefreshingVipList.value = true
         try {
-            val list = withSessionRetry { sessionId ->
+            val lists = withSessionRetry { sessionId ->
                 withContext(Dispatchers.IO) {
-                    adminRepo.getAdminList(sessionId, server.serverId)
+                    adminRepo.getAdminAndVipList(sessionId, server.serverId)
                 }
             }
             if (_activeServer.value?.id == server.id) {
-                _adminList.value = list
-                _adminListUiState.value = AdminListUiState.Success(list)
+                _adminList.value = lists.admins
+                _adminListUiState.value = AdminListUiState.Success(lists.admins)
+                _vipList.value = lists.vips
+                _vipListUiState.value = AdminListUiState.Success(lists.vips)
             }
         } catch (e: Exception) {
             if (_activeServer.value?.id == server.id) {
-                _adminListUiState.value = classifyError(e)
+                val classified = classifyError(e)
+                _adminListUiState.value = classified
+                _vipListUiState.value = classified
             }
         } finally {
             _isRefreshingAdminList.value = false
+            _isRefreshingVipList.value = false
         }
     }
 
@@ -367,6 +386,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     _decryptedCredentials.value = null
                     _adminList.value = emptyList()
                     _adminListUiState.value = AdminListUiState.Idle
+                    _vipList.value = emptyList()
+                    _vipListUiState.value = AdminListUiState.Idle
                 }
             }
         }
@@ -384,6 +405,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _adminList.value = emptyList()
                     _adminListUiState.value = AdminListUiState.NoServer
+                    _vipList.value = emptyList()
+                    _vipListUiState.value = AdminListUiState.NoServer
                 }
             }
         }
@@ -465,26 +488,117 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
             if (server == null) {
                 _adminList.value = emptyList()
                 _adminListUiState.value = AdminListUiState.NoServer
+                _vipList.value = emptyList()
+                _vipListUiState.value = AdminListUiState.NoServer
                 return@launch
             }
             if (isInitial || _adminList.value.isEmpty()) {
                 _adminListUiState.value = AdminListUiState.Loading
             }
+            if (isInitial || _vipList.value.isEmpty()) {
+                _vipListUiState.value = AdminListUiState.Loading
+            }
             _isRefreshingAdminList.value = true
+            _isRefreshingVipList.value = true
             try {
-                val list = withSessionRetry { sessionId ->
+                val lists = withSessionRetry { sessionId ->
                     withContext(Dispatchers.IO) {
-                        adminRepo.getAdminList(sessionId, server.serverId)
+                        adminRepo.getAdminAndVipList(sessionId, server.serverId)
                     }
                 }
-                _adminList.value = list
-                _adminListUiState.value = AdminListUiState.Success(list)
+                _adminList.value = lists.admins
+                _adminListUiState.value = AdminListUiState.Success(lists.admins)
+                _vipList.value = lists.vips
+                _vipListUiState.value = AdminListUiState.Success(lists.vips)
             } catch (e: Exception) {
                 val classified = classifyError(e)
                 _adminListUiState.value = classified
-                _message.emit("获取管理员列表失败: ${e.message ?: "未知错误"}")
+                _vipListUiState.value = classified
+                _message.emit("获取列表失败: ${e.message ?: "未知错误"}")
             } finally {
                 _isRefreshingAdminList.value = false
+                _isRefreshingVipList.value = false
+            }
+        }
+    }
+
+    fun loadVipList(isInitial: Boolean = false) = loadAdminList(isInitial = isInitial)
+
+    /** 批量添加或移除服务器 VIP（添加走 personaName，移除走 personaId）。 */
+    fun executeVipAction(playerInput: String, isAdd: Boolean) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                val server = _activeServer.value ?: throw Exception("请先选择服务器")
+                val players = playerInput.split(",", "，", " ", "\n")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                if (players.isEmpty()) throw Exception("请输入玩家名")
+
+                val results = mutableListOf<String>()
+                for (player in players) {
+                    try {
+                        if (isAdd) {
+                            if (player.startsWith("#")) {
+                                throw Exception("添加 VIP 需输入玩家名（EA ID）")
+                            }
+                            withSessionRetry { sessionId ->
+                                withContext(Dispatchers.IO) {
+                                    adminRepo.addVip(sessionId, server.serverId, player)
+                                }
+                            }
+                            results.add("$player: 成功")
+                        } else {
+                            val isDirect = player.startsWith("#")
+                            val resolve = if (isDirect) null
+                            else withContext(Dispatchers.IO) { credentialManager.resolvePlayerName(player) }
+                            val personaId = resolve?.personaId ?: player.removePrefix("#")
+                            if (personaId.isBlank() || personaId == "null") {
+                                throw Exception("无法解析玩家 $player 的 PID")
+                            }
+                            withSessionRetry { sessionId ->
+                                withContext(Dispatchers.IO) {
+                                    adminRepo.removeVip(sessionId, server.serverId, personaId)
+                                }
+                            }
+                            val source = when {
+                                isDirect -> ""
+                                resolve?.source == PlayerResolveSource.EA -> " (EA)"
+                                else -> " (gametools)"
+                            }
+                            results.add("$player: 成功$source")
+                        }
+                    } catch (e: Exception) {
+                        val detail = e.message ?: e.javaClass.simpleName
+                        results.add("$player: 失败 ($detail)")
+                    }
+                }
+                _message.emit(results.joinToString("\n"))
+                loadVipList()
+            } catch (e: Exception) {
+                _message.emit("操作失败: ${e.message}")
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
+
+    fun removeVipFromList(vip: EAApiService.AdminInfo) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                val server = _activeServer.value ?: throw Exception("请先选择服务器")
+                withSessionRetry { sessionId ->
+                    withContext(Dispatchers.IO) {
+                        adminRepo.removeVip(sessionId, server.serverId, vip.personaId)
+                    }
+                }
+                _message.emit("${vip.displayName}: 成功")
+                loadVipList()
+            } catch (e: Exception) {
+                _message.emit("${vip.displayName}: 失败 (${e.message})")
+            } finally {
+                _isLoading.value = false
             }
         }
     }

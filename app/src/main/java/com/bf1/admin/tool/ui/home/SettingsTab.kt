@@ -546,7 +546,7 @@ fun SettingsTab(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.label_current_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+                    text = "当前版本 V${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

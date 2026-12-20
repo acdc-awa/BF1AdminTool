@@ -28,6 +28,17 @@ data class LiveServerStatus(
     val updatedAtMs: Long
 )
 
+/** 「快速切图」二级页快照：权威轮换表 + 当前运行地图索引。 */
+data class QuickMapSnapshot(
+    val serverId: String,
+    val persistedGameId: String,
+    val gameId: String,
+    val liveMapCode: String,
+    val liveMapMode: String,
+    val rotation: List<RotationItem>,
+    val currentIndex: Int
+)
+
 /** 从 RSP.getServerDetails 拉取的权威可编辑基准快照。 */
 data class LoadedServerConfig(
     val serverId: String,
@@ -99,11 +110,16 @@ class ServerConfigService(
                 cardToolApi.getServerDetails(sessionId, gameId)
             }
         }
-        val firstEntry = state.rotation.firstOrNull()
-        val (mapZh, modeZh) = Bf1Catalog.formatLiveMapZhCn(firstEntry, state.mapMode)
-        val rawMapCode = firstEntry?.mapImage?.substringAfterLast('/')
-            ?.split('_')?.take(2)?.joinToString("_").orEmpty()
-        val subtitle = listOf(rawMapCode, state.mapMode).filter { it.isNotBlank() }.joinToString(" · ")
+        val liveMapCode = state.currentMapCode
+        val mapZh = when {
+            liveMapCode.isNotBlank() -> Bf1Catalog.findMapByCode(liveMapCode)?.zhCn
+                ?: state.mapNamePretty.ifBlank { liveMapCode }
+            state.mapNamePretty.isNotBlank() -> state.mapNamePretty
+            else -> Bf1Catalog.formatLiveMapZhCn(state.rotation.firstOrNull(), state.mapMode).first
+        }
+        val modeZh = Bf1Catalog.findModeByServerMode(state.mapMode)?.zhCn
+            ?: Bf1Catalog.formatLiveMapZhCn(state.rotation.firstOrNull(), state.mapMode).second
+        val subtitle = listOf(liveMapCode, state.mapMode).filter { it.isNotBlank() }.joinToString(" · ")
         return LiveServerStatus(
             gameId = gameId,
             mapZhCn = mapZh,
@@ -287,6 +303,87 @@ class ServerConfigService(
             }
             runCatching { socket.close() }
         }
+    }
+
+    /** 加载「快速切图」二级页数据：权威轮换表 + 实时当前地图定位。 */
+    suspend fun loadQuickMapSnapshot(server: ServerEntity): QuickMapSnapshot {
+        val resolved = resolveLatestServer(server)
+        val detail: RspServerFullDetails = credentialManager.withActiveSession { sessionId ->
+            withContext(Dispatchers.IO) {
+                cardToolApi.getRspServerFullDetails(sessionId, resolved.serverId)
+            }
+        }
+        val persistedGameId = detail.persistedGameId.ifBlank { resolved.guid.orEmpty() }
+        val gameId = resolved.gameId.orEmpty()
+
+        // 顺带拉取实时状态以高亮当前正在运行的地图（失败时降级为不高亮，不阻断切图列表展示）
+        val liveState: ServerState? = if (gameId.length == 14) {
+            runCatching {
+                credentialManager.withActiveSession { sessionId ->
+                    withContext(Dispatchers.IO) {
+                        cardToolApi.getServerDetails(sessionId, gameId)
+                    }
+                }
+            }.getOrNull()
+        } else null
+
+        val liveMapCode = liveState?.currentMapCode.orEmpty()
+        val liveMapMode = liveState?.mapMode.orEmpty()
+        val currentIndex = findCurrentRotationIndex(detail.maps, liveMapCode, liveMapMode)
+
+        return QuickMapSnapshot(
+            serverId = detail.serverId.ifBlank { resolved.serverId },
+            persistedGameId = persistedGameId,
+            gameId = gameId,
+            liveMapCode = liveMapCode,
+            liveMapMode = liveMapMode,
+            rotation = detail.maps,
+            currentIndex = currentIndex
+        )
+    }
+
+    /** 执行快速切图：调用 RSP.chooseLevel(persistedGameId, levelIndex)。 */
+    suspend fun switchMapLevel(persistedGameId: String, levelIndex: Int) {
+        if (persistedGameId.isBlank()) {
+            throw IllegalStateException("缺少服务器 persistedGameId，无法执行切图")
+        }
+        credentialManager.withActiveSession { sessionId ->
+            withContext(Dispatchers.IO) {
+                cardToolApi.chooseLevel(sessionId, persistedGameId, levelIndex)
+            }
+        }
+    }
+
+    internal fun findCurrentRotationIndex(
+        rotation: List<RotationItem>,
+        liveMapCode: String,
+        liveMapMode: String
+    ): Int {
+        if (rotation.isEmpty() || liveMapCode.isBlank()) return -1
+        // 优先同时匹配地图码 + 模式（行动服在 RSP 轮换里显示为 AA0）
+        if (liveMapMode.isNotBlank()) {
+            val exactIdx = rotation.indexOfFirst { item ->
+                item.mapCode.equals(liveMapCode, ignoreCase = true) &&
+                    modeMatchesLive(item.gameMode, liveMapMode)
+            }
+            if (exactIdx >= 0) return exactIdx
+        }
+        // 退化为仅按地图码匹配首项
+        return rotation.indexOfFirst { it.mapCode.equals(liveMapCode, ignoreCase = true) }
+    }
+
+    private fun modeMatchesLive(rotationModeCode: String, liveMapMode: String): Boolean {
+        if (rotationModeCode.equals(liveMapMode, ignoreCase = true)) return true
+        val modeDef = Bf1Catalog.ALL_MODES.firstOrNull {
+            it.rspCode.equals(rotationModeCode, ignoreCase = true)
+        }
+        if (modeDef != null && modeDef.serverMode.equals(liveMapMode, ignoreCase = true)) return true
+        if (liveMapMode.equals("BreakthroughLarge", ignoreCase = true) &&
+            rotationModeCode.equals("AA0", ignoreCase = true)
+        ) {
+            return true
+        }
+        return false
     }
 
     /** 切到第 1 张图使更新立即生效（行动服保活关键步骤）。 */

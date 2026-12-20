@@ -15,8 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.PersonAddAlt1
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
@@ -28,8 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -59,12 +61,19 @@ fun ServerHubTab(
     isLoadingStatus: Boolean,
     statusError: String?,
     adminCount: Int,
+    vipCount: Int,
     onRefreshStatus: () -> Unit,
     onOpenAdminManagement: () -> Unit,
     onOpenServerConfig: () -> Unit,
+    onOpenVipManagement: () -> Unit,
+    onOpenQuickMap: () -> Unit,
     onNavigateToLogin: () -> Unit
 ) {
-    val context = LocalContext.current
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val vipIconBg = if (isDarkTheme) Color(0xFF3B2F10) else Color(0xFFFFF0C2)
+    val vipIconTint = if (isDarkTheme) Color(0xFFF5C451) else Color(0xFF8C5E00)
+    val mapIconBg = if (isDarkTheme) Color(0xFF103B30) else Color(0xFFD1F4E8)
+    val mapIconTint = if (isDarkTheme) Color(0xFF7CD4B8) else Color(0xFF0E6B51)
 
     // 进入页面或切换活跃服务器时自动拉取实时状态
     LaunchedEffect(activeAccount?.id, activeServer?.id) {
@@ -153,19 +162,29 @@ fun ServerHubTab(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    HubPlaceholderCard(
+                    HubEntryCard(
                         modifier = Modifier.weight(1f),
-                        icon = Icons.Default.PersonAddAlt1,
-                        title = "玩家管理 / 踢人",
-                        subtitle = "查看实时玩家列表\n快速踢出违规玩家",
-                        onClick = { Toast.makeText(context, "功能规划中", Toast.LENGTH_SHORT).show() }
+                        icon = Icons.Default.Star,
+                        iconBg = vipIconBg,
+                        iconTint = vipIconTint,
+                        title = "VIP 管理",
+                        subtitle = if (activeServer != null) {
+                            "增减服务器 VIP\n当前 VIP $vipCount 位"
+                        } else {
+                            "增减服务器 VIP\n请先选择服务器"
+                        },
+                        enabled = activeAccount != null && activeServer != null,
+                        onClick = onOpenVipManagement
                     )
-                    HubPlaceholderCard(
+                    HubEntryCard(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Default.Map,
+                        iconBg = mapIconBg,
+                        iconTint = mapIconTint,
                         title = "快速切图",
                         subtitle = "选择轮换地图\n立即执行切图",
-                        onClick = { Toast.makeText(context, "功能规划中", Toast.LENGTH_SHORT).show() }
+                        enabled = activeAccount != null && activeServer != null,
+                        onClick = onOpenQuickMap
                     )
                 }
             }
@@ -210,10 +229,13 @@ private fun LiveStatusSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "服务器实时状态",
+                    text = activeServer?.serverName ?: "服务器实时状态",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
                 if (activeServer != null) {
                     FilledTonalIconButton(
@@ -276,26 +298,15 @@ private fun LiveStatusSummaryCard(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${liveStatus.mapZhCn} · ${liveStatus.modeZhCn}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (liveStatus.mapCodeSubtitle.isNotBlank()) {
-                                    Text(
-                                        text = liveStatus.mapCodeSubtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "${liveStatus.mapZhCn} · ${liveStatus.modeZhCn}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
 

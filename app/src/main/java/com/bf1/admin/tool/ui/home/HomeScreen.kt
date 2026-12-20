@@ -39,6 +39,8 @@ fun HomeScreen(
     onNavigateToLogin: () -> Unit,
     onNavigateToAdminManagement: () -> Unit,
     onNavigateToServerConfig: () -> Unit,
+    onNavigateToVipManagement: () -> Unit,
+    onNavigateToQuickMap: () -> Unit,
     viewModel: AdminViewModel
 ) {
     val accounts by viewModel.accounts.collectAsState()
@@ -46,6 +48,7 @@ fun HomeScreen(
     val servers by viewModel.servers.collectAsState()
     val activeServer by viewModel.activeServer.collectAsState()
     val adminList by viewModel.adminList.collectAsState()
+    val vipList by viewModel.vipList.collectAsState()
     val liveStatus by viewModel.liveStatus.collectAsState()
     val isLoadingLiveStatus by viewModel.isLoadingLiveStatus.collectAsState()
     val liveStatusError by viewModel.liveStatusError.collectAsState()
@@ -321,9 +324,12 @@ fun HomeScreen(
                 isLoadingStatus = isLoadingLiveStatus,
                 statusError = liveStatusError,
                 adminCount = adminList.size,
+                vipCount = vipList.size,
                 onRefreshStatus = { viewModel.loadLiveStatus() },
                 onOpenAdminManagement = onNavigateToAdminManagement,
                 onOpenServerConfig = onNavigateToServerConfig,
+                onOpenVipManagement = onNavigateToVipManagement,
+                onOpenQuickMap = onNavigateToQuickMap,
                 onNavigateToLogin = onNavigateToLogin
             )
             1 -> CardToolScreen(

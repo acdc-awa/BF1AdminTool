@@ -215,7 +215,10 @@ class CardToolApiService {
                 spectatorMax = spectator?.optInt("max") ?: 0,
                 queueCurrent = queue?.optInt("current") ?: 0,
                 queueMax = queue?.optInt("max") ?: 0
-            )
+            ),
+            mapName = result.optString("mapName"),
+            mapNamePretty = result.optString("mapNamePretty"),
+            mapImageUrl = result.optString("mapImageUrl")
         )
     }
 
