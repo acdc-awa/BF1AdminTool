@@ -50,14 +50,6 @@ class ServerConfigViewModel(application: Application) : AndroidViewModel(applica
     private val _message = MutableSharedFlow<String>()
     val message: SharedFlow<String> = _message.asSharedFlow()
 
-    // 临时诊断：更新失败时弹出可复制的完整错误日志（排查完毕后移除）
-    private val _errorDebugDialog = MutableStateFlow<Pair<String, String>?>(null)
-    val errorDebugDialog: StateFlow<Pair<String, String>?> = _errorDebugDialog.asStateFlow()
-
-    fun dismissErrorDebugDialog() {
-        _errorDebugDialog.value = null
-    }
-
     private var loadedForServerId: Long? = null
 
     fun loadIfNeeded(server: ServerEntity?) {
@@ -188,13 +180,9 @@ class ServerConfigViewModel(application: Application) : AndroidViewModel(applica
                         _original.value = updatedLoaded
                         _draft.value = ServerConfigDraft.fromLoaded(updatedLoaded)
                         _message.emit("服务器配置已更新")
-                        // 临时诊断：成功时也弹出调试日志，方便查看假人占位与更新前后模式变化
-                        result.debugLog?.let {
-                            _errorDebugDialog.value = "更新完成（临时调试日志）" to it
-                        }
                     }
                     is UpdateServerResult.Error -> {
-                        _errorDebugDialog.value = result.message to (result.debugLog ?: result.message)
+                        _message.emit(result.message)
                     }
                 }
             } finally {

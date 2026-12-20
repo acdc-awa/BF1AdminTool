@@ -327,6 +327,10 @@ fun HomeScreen(
                 onNavigateToLogin = onNavigateToLogin
             )
             1 -> CardToolScreen(
+                accounts = accounts,
+                activeAccount = activeAccount,
+                servers = servers,
+                activeServer = activeServer,
                 modifier = Modifier
                     .padding(padding)
                     .consumeWindowInsets(padding)

@@ -6,56 +6,31 @@ import androidx.lifecycle.viewModelScope
 import com.bf1.admin.tool.BF1AdminApp
 import com.bf1.admin.tool.cardtool.CardToolConfig
 import com.bf1.admin.tool.cardtool.CardToolService
-import com.bf1.admin.tool.data.local.entity.AccountEntity
 import com.bf1.admin.tool.data.local.entity.ServerEntity
 import com.bf1.admin.tool.data.remote.EAApiService
 import com.bf1.admin.tool.data.repository.ServerRefreshResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
  * 卡服页 ViewModel。
  *
- * activeAccount / activeServer 由 Room 数据流派生，设置页切换账号/服务器、
- * 添加/删除服务器、回填 gameId 后这里自动同步，无需手动维护状态。
+ * 账号与目标服务器统一由 HomeScreen / AdminViewModel 作为唯一事实来源传入，
+ * 避免本页离开组合后 WhileSubscribed 停流缓存旧账号/旧服务器导致切换错位。
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class CardToolViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as BF1AdminApp
-    private val accountRepo = app.accountRepository
-    private val serverRepo = app.serverRepository
     private val serverRefreshService = app.serverRefreshService
     private val service = CardToolService(app.credentialManager, app.cardToolApiService)
-
-    val accounts: StateFlow<List<AccountEntity>> = accountRepo.allAccounts
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val activeAccount: StateFlow<AccountEntity?> = accounts
-        .map { list -> list.firstOrNull { it.isActive } ?: list.firstOrNull() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
-    val servers: StateFlow<List<ServerEntity>> = activeAccount.filterNotNull()
-        .flatMapLatest { serverRepo.getServersByOwner(it.personaId) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val activeServer: StateFlow<ServerEntity?> = servers
-        .map { list -> list.firstOrNull { it.isActive } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     // ── 运行状态 ──
 
@@ -81,35 +56,46 @@ class CardToolViewModel(application: Application) : AndroidViewModel(application
 
     private var runJob: Job? = null
 
-    fun switchServer(server: ServerEntity) {
-        val account = activeAccount.value ?: return
-        viewModelScope.launch {
-            serverRepo.switchActive(account.personaId, server.id)
+    /** 上一次稳定上下文 (accountId, serverId)，用于在空闲态切换账号/服务器时自动清理残留日志。 */
+    private var lastContextKey: Pair<Long?, Long?>? = null
+
+    /** 当账号或目标服务器发生切换且当前未在运行卡服时，清空上一上下文留存的日志与结果摘要。 */
+    fun onContextChanged(accountId: Long?, serverId: Long?) {
+        val current = accountId to serverId
+        val prev = lastContextKey
+        lastContextKey = current
+        if (prev != null && prev != current && !_isRunning.value) {
+            _logs.value = emptyList()
+            _lastResult.value = null
+            _phase.value = null
         }
     }
 
     /** 只读诊断：先严格校准最新 gameId，再登录 + 查询，不改服务器。 */
-    fun startDiagnostic(config: CardToolConfig) = startWithCalibration(config, "诊断中") { calibrated, emit ->
-        service.runDiagnostic(calibrated, emit)
-    }
+    fun startDiagnostic(server: ServerEntity?, config: CardToolConfig) =
+        startWithCalibration(server, config, "诊断中") { calibrated, emit ->
+            service.runDiagnostic(calibrated, emit)
+        }
 
     /** 完整卡服流程（写操作）：先严格校准最新 gameId，再执行卡服。 */
-    fun startCard(config: CardToolConfig) = startWithCalibration(config, "准备中") { calibrated, emit ->
-        service.run(calibrated, emit)
-    }
+    fun startCard(server: ServerEntity?, config: CardToolConfig) =
+        startWithCalibration(server, config, "准备中") { calibrated, emit ->
+            service.run(calibrated, emit)
+        }
 
     /** 手动锚定：先严格校准最新 gameId，再 Blaze 直连进服占位并锚定一次。 */
-    fun startManualAnchor(config: CardToolConfig) = startWithCalibration(config, "手动锚定") { calibrated, emit ->
-        service.anchorNow(calibrated, emit)
-    }
+    fun startManualAnchor(server: ServerEntity?, config: CardToolConfig) =
+        startWithCalibration(server, config, "手动锚定") { calibrated, emit ->
+            service.anchorNow(calibrated, emit)
+        }
 
     private fun startWithCalibration(
+        server: ServerEntity?,
         config: CardToolConfig,
         nextPhase: String,
         action: suspend (CardToolConfig, (CardToolService.Event) -> Unit) -> Unit
     ) {
         if (_isRunning.value) return
-        val server = activeServer.value
         _logs.value = emptyList()
         _lastResult.value = null
         _phase.value = "校准服务器"

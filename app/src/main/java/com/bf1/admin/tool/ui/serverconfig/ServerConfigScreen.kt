@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,9 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -71,10 +68,8 @@ fun ServerConfigScreen(
     val loadError by configViewModel.loadError.collectAsState()
     val original by configViewModel.original.collectAsState()
     val draft by configViewModel.draft.collectAsState()
-    val errorDebugDialog by configViewModel.errorDebugDialog.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
-    val clipboardManager = LocalClipboardManager.current
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showConfirmDialog by remember { mutableStateOf(false) }
 
@@ -100,78 +95,9 @@ fun ServerConfigScreen(
 
     val scope = rememberCoroutineScope()
 
-    // 极简「更新中…」Modal（假人占位/回查/离服全在后台静默完成）
+    // 极简「更新中…」Modal（假人占位/切图/离服全在后台静默完成）
     if (isUpdating) {
         MinimalLoadingModal(text = "更新中…")
-    }
-
-    // 临时诊断 Modal：更新失败时展示完整错误与步骤日志，支持选中和一键复制
-    errorDebugDialog?.let { (errMsg, debugLog) ->
-        var copied by remember(debugLog) { mutableStateOf(false) }
-        val fullCopyText = "$errMsg\n\n$debugLog"
-        AlertDialog(
-            onDismissRequest = { configViewModel.dismissErrorDebugDialog() },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = {
-                Text(
-                    text = if (errMsg.startsWith("更新完成")) "更新完成（临时调试日志）" else "更新失败（临时调试日志）",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = errMsg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 360.dp)
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = debugLog,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    lineHeight = 15.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(10.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(fullCopyText))
-                        copied = true
-                    },
-                    shape = RoundedCornerShape(19.dp)
-                ) {
-                    Text(if (copied) "已复制" else "复制日志", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { configViewModel.dismissErrorDebugDialog() }) {
-                    Text("关闭", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        )
     }
 
     // 通用极简「确认更新？」Modal（所有模式统一）

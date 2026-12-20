@@ -36,6 +36,8 @@ import com.bf1.admin.tool.R
 import com.bf1.admin.tool.cardtool.CardToolConfig
 import com.bf1.admin.tool.cardtool.MODE_PRETTY_NAMES
 import com.bf1.admin.tool.cardtool.MODES
+import com.bf1.admin.tool.data.local.entity.AccountEntity
+import com.bf1.admin.tool.data.local.entity.ServerEntity
 
 private enum class ConfirmTaskType {
     START_CARD,
@@ -49,17 +51,22 @@ private enum class ConfirmTaskType {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CardToolScreen(
+    accounts: List<AccountEntity>,
+    activeAccount: AccountEntity?,
+    servers: List<ServerEntity>,
+    activeServer: ServerEntity?,
     modifier: Modifier = Modifier,
     viewModel: CardToolViewModel = viewModel()
 ) {
-    val accounts by viewModel.accounts.collectAsState()
-    val activeAccount by viewModel.activeAccount.collectAsState()
-    val servers by viewModel.servers.collectAsState()
-    val activeServer by viewModel.activeServer.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val phase by viewModel.phase.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
     val lastResult by viewModel.lastResult.collectAsState()
+
+    // 切换账号或服务器时清理上一上下文留存的空闲态日志与结果，避免错看旧账号日志
+    LaunchedEffect(activeAccount?.id, activeServer?.id) {
+        viewModel.onContextChanged(activeAccount?.id, activeServer?.id)
+    }
 
     // ── 配置状态 ──
     var selectedMode by rememberSaveable { mutableIntStateOf(0x2) }
@@ -196,7 +203,7 @@ fun CardToolScreen(
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
-                    onClick = { viewModel.startDiagnostic(currentConfig()) },
+                    onClick = { viewModel.startDiagnostic(activeServer, currentConfig()) },
                     enabled = canStartCard,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
@@ -283,9 +290,9 @@ fun CardToolScreen(
                         val config = currentConfig()
                         pendingConfirmTask = null
                         if (task == ConfirmTaskType.START_CARD) {
-                            viewModel.startCard(config)
+                            viewModel.startCard(activeServer, config)
                         } else {
-                            viewModel.startManualAnchor(config)
+                            viewModel.startManualAnchor(activeServer, config)
                         }
                     }
                 ) { Text(stringResource(R.string.btn_confirm_start)) }
