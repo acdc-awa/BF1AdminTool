@@ -7,7 +7,7 @@ object ServerConfigValidator {
     const val MAX_NAME_BYTES = 63
     const val MAX_DESC_CHARS = 255
     const val MAX_DESC_BYTES = 511
-    const val INTERNAL_UPDATE_MESSAGE = "update from AndroidTool"
+    const val INTERNAL_UPDATE_MESSAGE = "update from acdc"
 
     fun utf8ByteLength(text: String): Int = text.toByteArray(Charsets.UTF_8).size
 

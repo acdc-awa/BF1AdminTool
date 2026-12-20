@@ -83,7 +83,7 @@ class CustomGameSettingsAndValidatorTest {
         val settings = payload["serverSettings"] as Map<*, *>
         assertEquals("100", rot["id"])
         assertEquals("100", settings["mapRotationId"])
-        assertEquals("update from AndroidTool", settings["message"])
+        assertEquals("update from acdc", settings["message"])
         assertEquals("歡迎來到伺服器", settings["description"])
         assertTrue(settings["customGameSettings"] is String)
         val firstMap = (rot["maps"] as List<*>).first() as Map<*, *>
