@@ -1,6 +1,5 @@
 package com.bf1.admin.tool.ui.cardtool
 
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -38,6 +37,8 @@ import com.bf1.admin.tool.cardtool.MODE_PRETTY_NAMES
 import com.bf1.admin.tool.cardtool.MODES
 import com.bf1.admin.tool.data.local.entity.AccountEntity
 import com.bf1.admin.tool.data.local.entity.ServerEntity
+import com.bf1.admin.tool.ui.common.AppToastType
+import com.bf1.admin.tool.ui.common.LocalAppToast
 
 private enum class ConfirmTaskType {
     START_CARD,
@@ -645,6 +646,7 @@ private fun LogSection(
                     )
                 }
 
+                val appToast = LocalAppToast.current
                 IconButton(
                     onClick = {
                         clipboard.setText(
@@ -652,7 +654,7 @@ private fun LogSection(
                                 logs.joinToString("\n") { "${timeFmt.format(Date(it.timestamp))} ${it.text}" }
                             )
                         )
-                        Toast.makeText(context, context.getString(R.string.toast_logs_copied), Toast.LENGTH_SHORT).show()
+                        appToast.show(context.getString(R.string.toast_logs_copied), AppToastType.SUCCESS)
                     },
                     enabled = logs.isNotEmpty(),
                     modifier = Modifier.size(32.dp)

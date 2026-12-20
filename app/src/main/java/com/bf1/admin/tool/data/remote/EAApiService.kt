@@ -594,11 +594,19 @@ class EAApiService {
     fun getVipList(sessionId: String, serverId: String): List<AdminInfo> =
         getAdminAndVipList(sessionId, serverId).vips
 
-    /** 一次 RSP.getServerDetails 同时解析管理员与 VIP 列表，减少冗余 RPC。 */
+    fun getBanList(sessionId: String, serverId: String): List<AdminInfo> =
+        getServerMemberLists(sessionId, serverId).banned
+
+    /** 一次 RSP.getServerDetails 同时解析管理员、VIP、封禁列表与服务器拥有者 PID，减少冗余 RPC。 */
     data class ServerMemberLists(
         val admins: List<AdminInfo>,
-        val vips: List<AdminInfo>
+        val vips: List<AdminInfo>,
+        val banned: List<AdminInfo> = emptyList(),
+        val ownerPersonaId: String? = null
     )
+
+    fun getServerMemberLists(sessionId: String, serverId: String): ServerMemberLists =
+        getAdminAndVipList(sessionId, serverId)
 
     fun getAdminAndVipList(sessionId: String, serverId: String): ServerMemberLists {
         val body = JSONObject().apply {
@@ -632,7 +640,9 @@ class EAApiService {
                 ?: throw Exception("No result: $respBody")
             return ServerMemberLists(
                 admins = parseMemberArray(result.optJSONArray("adminList")),
-                vips = parseMemberArray(result.optJSONArray("vipList"))
+                vips = parseMemberArray(result.optJSONArray("vipList")),
+                banned = parseMemberArray(result.optJSONArray("bannedList")),
+                ownerPersonaId = result.optJSONObject("owner")?.let { jsonOptString(it, "personaId") }
             )
         }
     }
@@ -672,6 +682,54 @@ class EAApiService {
         return rspMemberRpcCall(sessionId, "RSP.removeServerVip", serverId, "personaId", personaId)
     }
 
+    /** 添加服务器封禁（BAN 位）：EA 网关该接口接收 personaName（玩家名）。 */
+    fun addBan(sessionId: String, serverId: String, personaName: String): String {
+        return rspMemberRpcCall(sessionId, "RSP.addServerBan", serverId, "personaName", personaName)
+    }
+
+    /** 解除服务器封禁（移除 BAN 位）：接收 personaId。 */
+    fun removeBan(sessionId: String, serverId: String, personaId: String): String {
+        return rspMemberRpcCall(sessionId, "RSP.removeServerBan", serverId, "personaId", personaId)
+    }
+
+    /**
+     * 原生 Battlelog Gateway 反查 PID → 玩家名（EA ID）：`RSP.getPersonasByIds`。
+     * 直接复用现有 sessionId，无需 Juno token 或 cookie 轮换。
+     */
+    fun getPersonaDisplayNameById(sessionId: String, personaId: String): String {
+        val body = JSONObject().apply {
+            put("jsonrpc", "2.0")
+            put("method", "RSP.getPersonasByIds")
+            put("params", JSONObject().apply {
+                put("game", "tunguska")
+                put("personaIds", org.json.JSONArray().put(personaId))
+            })
+            put("id", UUID.randomUUID().toString())
+        }
+
+        val request = Request.Builder()
+            .url(API_URL)
+            .header("X-GatewaySession", sessionId)
+            .header("X-ClientVersion", CLIENT_VERSION)
+            .header("X-DbId", DB_ID)
+            .header("Content-Type", "application/json")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val respBody = response.body?.string()
+                ?: throw Exception("Empty response from RSP.getPersonasByIds")
+            val json = JSONObject(respBody)
+            if (json.has("error")) {
+                val err = json.getJSONObject("error")
+                throw GatewayError(err.optInt("code"), err.optString("message"), "RSP.getPersonasByIds")
+            }
+            val result = json.optJSONObject("result")
+                ?: throw PersonaNotFoundException("未找到 PID $personaId 对应的玩家")
+            return parseRspPersonasByIds(result, personaId)
+        }
+    }
+
     private fun rspMemberRpcCall(
         sessionId: String,
         method: String,
@@ -709,6 +767,7 @@ class EAApiService {
                 val friendly = when {
                     rawMsg.contains("RspErrServerVipMax") -> "服务器 VIP 已满"
                     rawMsg.contains("RspErrServerAdminMax") -> "服务器管理员已满"
+                    rawMsg.contains("RspErrServerBanMax") -> "服务器封禁名单已满"
                     else -> "API error: $rawMsg"
                 }
                 throw Exception(friendly)
@@ -729,6 +788,29 @@ class EAApiService {
             val id = jsonOptString(json, "id")
                 ?: throw Exception("Player not found: $playerName")
             return id
+        }
+    }
+
+    /** gametools 兜底反查 PID → 玩家名（EA ID）。 */
+    fun resolvePersonaIdGametools(personaId: String): String {
+        val url = "https://api.gametools.network/bf1/player/".toHttpUrl()
+            .newBuilder()
+            .addQueryParameter("playerid", personaId)
+            .build()
+        val request = Request.Builder().url(url).build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string()
+                ?: throw Exception("Empty response resolving personaId")
+            if (!response.isSuccessful) {
+                throw PersonaNotFoundException("未找到 PID $personaId 对应的玩家")
+            }
+            val json = JSONObject(body)
+            val name = jsonOptString(json, "userName")?.trim()
+            if (name.isNullOrEmpty()) {
+                throw PersonaNotFoundException("未找到 PID $personaId 对应的玩家")
+            }
+            return name
         }
     }
 

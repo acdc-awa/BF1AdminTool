@@ -40,4 +40,20 @@ class PersonasParserTest {
         )
         assertThrows(PersonaNotFoundException::class.java) { parsePersonaId(json) }
     }
+
+    @Test
+    fun parseRspPersonasByIdsReturnsDisplayName() {
+        val json = JSONObject(
+            """{"1007493266440":{"personaId":"1007493266440","displayName":"ACDC_210"}}"""
+        )
+        assertEquals("ACDC_210", parseRspPersonasByIds(json, "1007493266440"))
+    }
+
+    @Test
+    fun parseRspPersonasByIdsThrowsWhenEmpty() {
+        val json = JSONObject("""{}""")
+        assertThrows(PersonaNotFoundException::class.java) {
+            parseRspPersonasByIds(json, "1007493266440")
+        }
+    }
 }

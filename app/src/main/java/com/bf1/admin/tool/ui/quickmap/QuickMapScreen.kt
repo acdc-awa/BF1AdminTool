@@ -1,6 +1,5 @@
 package com.bf1.admin.tool.ui.quickmap
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +39,7 @@ import com.bf1.admin.tool.R
 import com.bf1.admin.tool.serverconfig.Bf1Catalog
 import com.bf1.admin.tool.serverconfig.RotationItem
 import com.bf1.admin.tool.ui.admin.AdminViewModel
+import com.bf1.admin.tool.ui.common.LocalAppToast
 import com.bf1.admin.tool.ui.common.ReadOnlyContextRow
 
 private data class PendingMapSwitch(
@@ -60,7 +60,7 @@ fun QuickMapScreen(
     onBack: () -> Unit,
     quickMapViewModel: QuickMapViewModel = viewModel()
 ) {
-    val context = LocalContext.current
+    val appToast = LocalAppToast.current
     val activeAccount by adminViewModel.activeAccount.collectAsState()
     val activeServer by adminViewModel.activeServer.collectAsState()
     val uiState by quickMapViewModel.uiState.collectAsState()
@@ -80,7 +80,7 @@ fun QuickMapScreen(
             title = {
                 Text(
                     text = if (target.isCurrent) {
-                        "确认重开当前地图 ${target.mapName}？"
+                        "确认重开当前地图？"
                     } else {
                         "确认切换至 ${target.mapName}？"
                     },
@@ -89,11 +89,12 @@ fun QuickMapScreen(
                 )
             },
             text = {
+                val modeLabel = if (target.modeName.endsWith("模式")) target.modeName else "${target.modeName}模式"
                 Text(
                     text = if (target.isCurrent) {
-                        "${target.modeName} · 当前运行中 (#${target.index + 1})\n确认后将重新载入本张地图。"
+                        "预计行为：\n服务器重新加载地图：${target.mapName}[$modeLabel]"
                     } else {
-                        "${target.modeName} · 轮换 #${target.index + 1}\n确认后将立即向服务器发送切图指令。"
+                        "预计行为：\n服务器切换到：${target.mapName}[$modeLabel]"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -110,7 +111,7 @@ fun QuickMapScreen(
                                 levelIndex = target.index,
                                 mapDisplayName = target.mapName
                             ) { msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                appToast.show(msg)
                             }
                         }
                     }

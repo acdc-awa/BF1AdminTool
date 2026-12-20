@@ -139,7 +139,9 @@ class CredentialManager(
         accountId: Long? = null
     ): Result<EAApiService.SessionInfo> {
         return try {
-            val session = eaApi.authenticate(junoAccessToken, remid, sid).getOrThrow()
+            val session = withContext(Dispatchers.IO) {
+                eaApi.authenticate(junoAccessToken, remid, sid).getOrThrow()
+            }
             if (accountId != null) {
                 withAccountLock(accountId) {
                     val effectiveRemid = session.rotated.remid ?: remid
@@ -215,6 +217,31 @@ class CredentialManager(
         }
     }
 
+    /**
+     * PID → 玩家名（EA ID），用于支持 #pid 添加 VIP / 封禁（EA RSP 接口需要 personaName）。
+     *
+     * 优先级：
+     * 1. Battlelog Gateway 原生 `RSP.getPersonasByIds`（直接复用 sessionId，零 cookie 轮换）
+     * 2. gametools 公共 API (?playerid=) 兜底
+     */
+    suspend fun resolvePersonaIdToName(personaId: String): PlayerNameResolveResult {
+        try {
+            val name = withActiveSession { sessionId ->
+                withContext(Dispatchers.IO) {
+                    eaApi.getPersonaDisplayNameById(sessionId, personaId)
+                }
+            }
+            return PlayerNameResolveResult(name, PlayerResolveSource.EA)
+        } catch (e: EAApiService.CredentialsExpiredException) {
+            throw e
+        } catch (_: Exception) {
+            return PlayerNameResolveResult(
+                withContext(Dispatchers.IO) { eaApi.resolvePersonaIdGametools(personaId) },
+                PlayerResolveSource.GAMETOOLS
+            )
+        }
+    }
+
     // ═══════════════════════════════════════════════════
     // Juno WebView 登录 + refresh_token 管理
     // ═══════════════════════════════════════════════════
@@ -249,7 +276,9 @@ class CredentialManager(
         return withAccountLock(account.id) {
             val latest = accountRepository.getDecryptedById(account.id)
                 ?: throw IllegalStateException("请先登录 EA 账号")
-            val result = cardToolApi.getBlazeAuthCode(latest.remid, latest.sid).getOrThrow()
+            val result = withContext(Dispatchers.IO) {
+                cardToolApi.getBlazeAuthCode(latest.remid, latest.sid).getOrThrow()
+            }
             persistRotated(latest.id, result.rotated)
             result.authCode
         }
@@ -282,7 +311,9 @@ class CredentialManager(
     }
 
     private suspend fun refreshSessionIdLocked(account: EncryptedAccount): String {
-        val result = eaApi.refreshSessionId(account.remid, account.sid)
+        val result = withContext(Dispatchers.IO) {
+            eaApi.refreshSessionId(account.remid, account.sid)
+        }
         // 轮换后的 remid 直接由调用返回，无需回读 DB 猜测。
         persistRotated(account.id, result.rotated)
         saveSession(account.id, result.rotated.remid ?: account.remid, result.sessionId)
@@ -327,3 +358,5 @@ class CredentialManager(
 enum class PlayerResolveSource { EA, GAMETOOLS }
 
 data class PlayerResolveResult(val personaId: String, val source: PlayerResolveSource)
+
+data class PlayerNameResolveResult(val displayName: String, val source: PlayerResolveSource)

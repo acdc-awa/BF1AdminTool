@@ -29,6 +29,8 @@ import com.bf1.admin.tool.BuildConfig
 import com.bf1.admin.tool.data.local.entity.AccountEntity
 import com.bf1.admin.tool.data.local.entity.ServerEntity
 import com.bf1.admin.tool.ui.admin.AdminViewModel
+import com.bf1.admin.tool.ui.common.AppToastType
+import com.bf1.admin.tool.ui.common.LocalAppToast
 import com.bf1.admin.tool.ui.common.UpdateDialog
 import com.bf1.admin.tool.util.UpdateChecker
 import kotlinx.coroutines.Dispatchers
@@ -59,10 +61,10 @@ fun SettingsTab(
     onNavigateToLogin: () -> Unit,
     onRefreshServers: () -> Unit,
     onLookupServer: (String) -> Unit,
-    onAddServer: (String, () -> Unit) -> Unit,
-    snackbarHostState: SnackbarHostState
+    onAddServer: (String, () -> Unit) -> Unit
 ) {
     val context = LocalContext.current
+    val appToast = LocalAppToast.current
     val coroutineScope = rememberCoroutineScope()
 
     // 更新检查状态
@@ -590,12 +592,12 @@ fun SettingsTab(
                                         val result = withContext(Dispatchers.IO) { UpdateChecker.checkForUpdate() }
                                         updateCheckResult = result
                                         if (result == null) {
-                                            snackbarHostState.showSnackbar(context.getString(R.string.snackbar_already_latest_version))
+                                            appToast.show(context.getString(R.string.snackbar_already_latest_version), AppToastType.SUCCESS)
                                         } else {
                                             showUpdateDialog = true
                                         }
                                     } catch (e: Exception) {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.snackbar_check_failed, e.message.orEmpty()))
+                                        appToast.show(context.getString(R.string.snackbar_check_failed, e.message.orEmpty()), AppToastType.ERROR)
                                     } finally {
                                         isCheckingUpdate = false
                                     }
@@ -621,12 +623,12 @@ fun SettingsTab(
                                     val result = withContext(Dispatchers.IO) { UpdateChecker.checkForUpdate() }
                                     updateCheckResult = result
                                     if (result == null) {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.snackbar_current_already_latest))
+                                        appToast.show(context.getString(R.string.snackbar_current_already_latest), AppToastType.SUCCESS)
                                     } else {
                                         showUpdateDialog = true
                                     }
                                 } catch (e: Exception) {
-                                    snackbarHostState.showSnackbar(context.getString(R.string.snackbar_check_update_failed, e.message.orEmpty()))
+                                    appToast.show(context.getString(R.string.snackbar_check_update_failed, e.message.orEmpty()), AppToastType.ERROR)
                                 } finally {
                                     isCheckingUpdate = false
                                 }
@@ -705,6 +707,7 @@ private fun AccountDetailDialog(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val appToast = LocalAppToast.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -747,11 +750,7 @@ private fun AccountDetailDialog(
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(remid))
-                                android.widget.Toast.makeText(
-                                    context,
-                                    context.getString(R.string.toast_copied_remid),
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
+                                appToast.show(context.getString(R.string.toast_copied_remid), AppToastType.SUCCESS)
                             },
                             modifier = Modifier.size(28.dp)
                         ) {
@@ -787,11 +786,7 @@ private fun AccountDetailDialog(
                         IconButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(sid))
-                                android.widget.Toast.makeText(
-                                    context,
-                                    context.getString(R.string.toast_copied_sid),
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
+                                appToast.show(context.getString(R.string.toast_copied_sid), AppToastType.SUCCESS)
                             },
                             modifier = Modifier.size(28.dp)
                         ) {
@@ -825,11 +820,7 @@ private fun AccountDetailDialog(
                 onClick = {
                     val fullCookie = "remid=$remid; sid=$sid"
                     clipboardManager.setText(AnnotatedString(fullCookie))
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.toast_copied_all_cookies),
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
+                    appToast.show(context.getString(R.string.toast_copied_all_cookies), AppToastType.SUCCESS)
                 },
                 shape = RoundedCornerShape(100)
             ) {

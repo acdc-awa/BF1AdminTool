@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bf1.admin.tool.R
+import com.bf1.admin.tool.ui.common.LocalAppToast
 import com.bf1.admin.tool.util.CookieHelper
 
 /**
@@ -82,7 +83,7 @@ fun WebViewLoginScreen(
 ) {
     val junoUrl = viewModel.junoAuthParams.authUrl
     val isLoading by viewModel.isLoading.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val appToast = LocalAppToast.current
     var extractionTriggered by remember { mutableStateOf(false) }
     var showingOTCMessage by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -90,14 +91,13 @@ fun WebViewLoginScreen(
     var pageProgress by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
-        viewModel.message.collect { snackbarHostState.showSnackbar(it) }
+        viewModel.message.collect { appToast.show(it) }
     }
     LaunchedEffect(Unit) {
         viewModel.loginSuccess.collect { onLoginSuccess() }
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {

@@ -39,7 +39,6 @@ fun HomeScreen(
     onNavigateToLogin: () -> Unit,
     onNavigateToAdminManagement: () -> Unit,
     onNavigateToServerConfig: () -> Unit,
-    onNavigateToVipManagement: () -> Unit,
     onNavigateToQuickMap: () -> Unit,
     viewModel: AdminViewModel
 ) {
@@ -49,6 +48,7 @@ fun HomeScreen(
     val activeServer by viewModel.activeServer.collectAsState()
     val adminList by viewModel.adminList.collectAsState()
     val vipList by viewModel.vipList.collectAsState()
+    val banList by viewModel.banList.collectAsState()
     val liveStatus by viewModel.liveStatus.collectAsState()
     val isLoadingLiveStatus by viewModel.isLoadingLiveStatus.collectAsState()
     val liveStatusError by viewModel.liveStatusError.collectAsState()
@@ -64,7 +64,6 @@ fun HomeScreen(
     val lookupError by viewModel.lookupError.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    val snackbarHostState = remember { SnackbarHostState() }
 
     // 弹窗状态（切换账号已收口至顶栏 Popover 与设置页折叠卡片）
     var showAccountDeleteDialog by remember { mutableStateOf(false) }
@@ -84,10 +83,6 @@ fun HomeScreen(
         } catch (_: Exception) {
             // 静默处理，用户可手动到设置页检查
         }
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.message.collect { snackbarHostState.showSnackbar(it) }
     }
 
     // ═══════════════════════════════════════════
@@ -252,7 +247,6 @@ fun HomeScreen(
     // ═══════════════════════════════════════════
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -325,10 +319,10 @@ fun HomeScreen(
                 statusError = liveStatusError,
                 adminCount = adminList.size,
                 vipCount = vipList.size,
+                banCount = banList.size,
                 onRefreshStatus = { viewModel.loadLiveStatus() },
                 onOpenAdminManagement = onNavigateToAdminManagement,
                 onOpenServerConfig = onNavigateToServerConfig,
-                onOpenVipManagement = onNavigateToVipManagement,
                 onOpenQuickMap = onNavigateToQuickMap,
                 onNavigateToLogin = onNavigateToLogin
             )
@@ -365,8 +359,7 @@ fun HomeScreen(
                 onLookupServer = { viewModel.lookupServer(it) },
                 onAddServer = { serverId, onSuccess ->
                     viewModel.addServerFromSettings(serverId, onSuccess)
-                },
-                snackbarHostState = snackbarHostState
+                }
             )
         }
     }

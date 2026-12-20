@@ -22,6 +22,9 @@ class AdminRepository(
     fun getAdminAndVipList(sessionId: String, serverId: String) =
         api.getAdminAndVipList(sessionId, serverId)
 
+    fun getServerMemberLists(sessionId: String, serverId: String) =
+        api.getServerMemberLists(sessionId, serverId)
+
     fun addAdmin(sessionId: String, serverId: String, personaId: String): String =
         api.addAdmin(sessionId, serverId, personaId)
 
@@ -33,6 +36,12 @@ class AdminRepository(
 
     fun removeVip(sessionId: String, serverId: String, personaId: String): String =
         api.removeVip(sessionId, serverId, personaId)
+
+    fun addBan(sessionId: String, serverId: String, personaName: String): String =
+        api.addBan(sessionId, serverId, personaName)
+
+    fun removeBan(sessionId: String, serverId: String, personaId: String): String =
+        api.removeBan(sessionId, serverId, personaId)
 
     fun getWelcomeMessage(sessionId: String) = api.getWelcomeMessage(sessionId)
 }

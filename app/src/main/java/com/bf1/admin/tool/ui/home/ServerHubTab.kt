@@ -62,16 +62,14 @@ fun ServerHubTab(
     statusError: String?,
     adminCount: Int,
     vipCount: Int,
+    banCount: Int = 0,
     onRefreshStatus: () -> Unit,
     onOpenAdminManagement: () -> Unit,
     onOpenServerConfig: () -> Unit,
-    onOpenVipManagement: () -> Unit,
     onOpenQuickMap: () -> Unit,
     onNavigateToLogin: () -> Unit
 ) {
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val vipIconBg = if (isDarkTheme) Color(0xFF3B2F10) else Color(0xFFFFF0C2)
-    val vipIconTint = if (isDarkTheme) Color(0xFFF5C451) else Color(0xFF8C5E00)
     val mapIconBg = if (isDarkTheme) Color(0xFF103B30) else Color(0xFFD1F4E8)
     val mapIconTint = if (isDarkTheme) Color(0xFF7CD4B8) else Color(0xFF0E6B51)
 
@@ -137,11 +135,11 @@ fun ServerHubTab(
                         icon = Icons.Default.AdminPanelSettings,
                         iconBg = MaterialTheme.colorScheme.primaryContainer,
                         iconTint = MaterialTheme.colorScheme.primary,
-                        title = "管理员管理",
+                        title = "名单管理",
                         subtitle = if (activeServer != null) {
-                            "增减服务器管理员\n当前管理员 $adminCount 位"
+                            "增减管理、VIP 与封禁\n管理 $adminCount · VIP $vipCount · 封禁 $banCount"
                         } else {
-                            "增减服务器管理员\n请先选择服务器"
+                            "增减管理、VIP 与封禁\n请先选择服务器"
                         },
                         enabled = activeAccount != null && activeServer != null,
                         onClick = onOpenAdminManagement
@@ -164,20 +162,6 @@ fun ServerHubTab(
                 ) {
                     HubEntryCard(
                         modifier = Modifier.weight(1f),
-                        icon = Icons.Default.Star,
-                        iconBg = vipIconBg,
-                        iconTint = vipIconTint,
-                        title = "VIP 管理",
-                        subtitle = if (activeServer != null) {
-                            "增减服务器 VIP\n当前 VIP $vipCount 位"
-                        } else {
-                            "增减服务器 VIP\n请先选择服务器"
-                        },
-                        enabled = activeAccount != null && activeServer != null,
-                        onClick = onOpenVipManagement
-                    )
-                    HubEntryCard(
-                        modifier = Modifier.weight(1f),
                         icon = Icons.Default.Map,
                         iconBg = mapIconBg,
                         iconTint = mapIconTint,
@@ -186,6 +170,7 @@ fun ServerHubTab(
                         enabled = activeAccount != null && activeServer != null,
                         onClick = onOpenQuickMap
                     )
+                    Spacer(Modifier.weight(1f))
                 }
             }
 

@@ -22,3 +22,27 @@ internal fun parsePersonaId(json: JSONObject): String {
     }
     return requirePersonaId(persona.getJSONObject(0), "personaId", "persona 缺少 personaId")
 }
+
+/**
+ * Battlelog Gateway `RSP.getPersonasByIds` 响应解析（PID → EA ID / displayName）。
+ *
+ * 实测返回 map 结构：`{ "<personaId>": { "personaId": "...", "displayName": "..." } }`。
+ */
+internal fun parseRspPersonasByIds(result: JSONObject, personaId: String): String {
+    val direct = result.optJSONObject(personaId)
+    if (direct != null) {
+        val name = jsonOptString(direct, "displayName")?.trim()
+        if (!name.isNullOrEmpty()) return name
+    }
+    val keys = result.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val obj = result.optJSONObject(key) ?: continue
+        val pid = jsonOptString(obj, "personaId")
+        if (pid == personaId || key == personaId) {
+            val name = jsonOptString(obj, "displayName")?.trim()
+            if (!name.isNullOrEmpty()) return name
+        }
+    }
+    throw PersonaNotFoundException("未找到 PID $personaId 对应的玩家")
+}
