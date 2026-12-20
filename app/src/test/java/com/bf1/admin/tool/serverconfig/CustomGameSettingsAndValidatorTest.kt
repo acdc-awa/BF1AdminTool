@@ -97,4 +97,31 @@ class CustomGameSettingsAndValidatorTest {
         )
         assertFalse(ServerConfigValidator.isBannerNoiseMessage("Session expired"))
     }
+
+    @Test
+    fun `diffLabels and hasCustomModifications track deviations from official default`() {
+        val base = CustomGameSettings.officialDefault()
+        assertFalse(base.hasCustomModifications())
+        assertTrue(base.diffLabels(RuleToggleGroup.KITS).isEmpty())
+        assertTrue(base.diffLabels(RuleToggleGroup.VEHICLES).isEmpty())
+        assertTrue(base.diffLabels(RuleToggleGroup.WEAPON_CLASSES).isEmpty())
+        assertTrue(base.diffLabels(RuleToggleGroup.MISC).isEmpty())
+        assertTrue(base.scaleDiffLabels().isEmpty())
+
+        val modified = base
+            .withToggle(RuleToggleGroup.WEAPON_CLASSES, "SIR", true)
+            .withToggle(RuleToggleGroup.MISC, "FF", true)
+            .withToggle(RuleToggleGroup.MISC, "MV", false)
+            .withScaleSelected(CustomGameSettingsCatalog.SCALE_GROUPS[0], "BD3") // 子弹伤害 200%
+            .withScaleSelected(CustomGameSettingsCatalog.SCALE_GROUPS[3], "TC3") // 兵力值 200%
+
+        assertTrue(modified.hasCustomModifications())
+        assertTrue(modified.isModifiedFromDefault(RuleToggleGroup.WEAPON_CLASSES, "SIR"))
+        assertFalse(modified.isModifiedFromDefault(RuleToggleGroup.WEAPON_CLASSES, "SMG"))
+        assertEquals(listOf("制式步枪: 开"), modified.diffLabels(RuleToggleGroup.WEAPON_CLASSES))
+        assertEquals(listOf("友军伤害: 开", "地图投票: 关"), modified.diffLabels(RuleToggleGroup.MISC))
+        assertEquals(listOf("子弹伤害: 200%", "兵力值: 200%"), modified.scaleDiffLabels())
+        assertTrue(modified.isScaleModifiedFromDefault(CustomGameSettingsCatalog.SCALE_GROUPS[0]))
+        assertFalse(modified.isScaleModifiedFromDefault(CustomGameSettingsCatalog.SCALE_GROUPS[1]))
+    }
 }

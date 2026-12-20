@@ -180,6 +180,43 @@ data class CustomGameSettings(
         return value.equals("on", ignoreCase = true)
     }
 
+    /** 该选项是否偏离官方默认开关状态。 */
+    fun isModifiedFromDefault(group: RuleToggleGroup, key: String): Boolean =
+        isEnabled(group, key) != defaultEnabled(group, key)
+
+    /** 该比例档位组是否偏离官方默认档位。 */
+    fun isScaleModifiedFromDefault(group: ScaleGroupDef): Boolean =
+        selectedScaleKey(group) != group.defaultKey
+
+    /** 返回指定开关组内所有偏离官方默认的中文差异项（如「友军伤害: 开」）。 */
+    fun diffLabels(group: RuleToggleGroup): List<String> =
+        visibleOptions(group).mapNotNull { opt ->
+            val enabled = isEnabled(group, opt.key)
+            if (enabled != defaultEnabled(group, opt.key)) {
+                "${opt.label}: ${if (enabled) "开" else "关"}"
+            } else {
+                null
+            }
+        }
+
+    /** 返回比例档位中所有偏离官方默认的中文差异项（如「子弹伤害: 200%」）。 */
+    fun scaleDiffLabels(): List<String> =
+        CustomGameSettingsCatalog.SCALE_GROUPS.mapNotNull { group ->
+            val key = selectedScaleKey(group)
+            if (key != group.defaultKey) {
+                val label = group.options.firstOrNull { it.key == key }?.label.orEmpty()
+                "${group.title}: $label"
+            } else {
+                null
+            }
+        }
+
+    /** 是否存在任何偏离官方默认的自定义规则（含兵种/载具/武器/杂项/比例档位）。 */
+    fun hasCustomModifications(): Boolean =
+        RuleToggleGroup.entries.any { group ->
+            visibleOptions(group).any { isModifiedFromDefault(group, it.key) }
+        } || CustomGameSettingsCatalog.SCALE_GROUPS.any { isScaleModifiedFromDefault(it) }
+
     fun enabledCount(group: RuleToggleGroup): Int = when (group) {
         RuleToggleGroup.KITS -> CustomGameSettingsCatalog.VISIBLE_KITS.count { isEnabled(group, it.key) }
         RuleToggleGroup.VEHICLES -> CustomGameSettingsCatalog.VEHICLES.count { isEnabled(group, it.key) }
@@ -232,6 +269,23 @@ data class CustomGameSettings(
         RuleToggleGroup.VEHICLES -> vehicles
         RuleToggleGroup.WEAPON_CLASSES -> weaponClasses
         RuleToggleGroup.MISC -> misc
+    }
+
+    private fun visibleOptions(group: RuleToggleGroup): List<RuleOption> = when (group) {
+        RuleToggleGroup.KITS -> CustomGameSettingsCatalog.VISIBLE_KITS
+        RuleToggleGroup.VEHICLES -> CustomGameSettingsCatalog.VEHICLES
+        RuleToggleGroup.WEAPON_CLASSES -> CustomGameSettingsCatalog.WEAPON_CLASSES
+        RuleToggleGroup.MISC -> CustomGameSettingsCatalog.MISC
+    }
+
+    private fun defaultEnabled(group: RuleToggleGroup, key: String): Boolean {
+        val defaults = when (group) {
+            RuleToggleGroup.KITS -> CustomGameSettingsCatalog.DEFAULT_KITS
+            RuleToggleGroup.VEHICLES -> CustomGameSettingsCatalog.DEFAULT_VEHICLES
+            RuleToggleGroup.WEAPON_CLASSES -> CustomGameSettingsCatalog.DEFAULT_WEAPON_CLASSES
+            RuleToggleGroup.MISC -> CustomGameSettingsCatalog.DEFAULT_MISC
+        }
+        return defaults[key].equals("on", ignoreCase = true)
     }
 
     companion object {

@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,8 @@ import com.bf1.admin.tool.serverconfig.ScaleGroupDef
 import com.bf1.admin.tool.serverconfig.ServerConfigValidator
 import com.bf1.admin.tool.serverconfig.SimpleToTraditionalConverter
 import com.bf1.admin.tool.ui.admin.AdminViewModel
+import com.bf1.admin.tool.ui.common.AppToastType
+import com.bf1.admin.tool.ui.common.LocalAppToast
 import com.bf1.admin.tool.ui.common.MinimalLoadingModal
 import com.bf1.admin.tool.ui.common.ReadOnlyContextRow
 import kotlin.math.roundToInt
@@ -69,8 +72,7 @@ fun ServerConfigScreen(
     val original by configViewModel.original.collectAsState()
     val draft by configViewModel.draft.collectAsState()
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    var showOverflowMenu by remember { mutableStateOf(false) }
+    val appToast = LocalAppToast.current
     var showConfirmDialog by remember { mutableStateOf(false) }
 
     // 折叠面板状态（基本信息始终展开；其余默认折叠保持首屏清爽）
@@ -90,7 +92,7 @@ fun ServerConfigScreen(
     }
 
     LaunchedEffect(Unit) {
-        configViewModel.message.collect { snackbarHostState.showSnackbar(it) }
+        configViewModel.message.collect { appToast.show(it) }
     }
 
     val scope = rememberCoroutineScope()
@@ -140,7 +142,6 @@ fun ServerConfigScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -167,34 +168,6 @@ fun ServerConfigScreen(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = stringResource(R.string.cd_refresh)
                         )
-                    }
-                    Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(imageVector = Icons.Default.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("恢复官方默认规则") },
-                                leadingIcon = { Icon(Icons.Default.RestartAlt, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    configViewModel.resetToOfficialDefaults()
-                                },
-                                enabled = draft != null && !isUpdating
-                            )
-                            DropdownMenuItem(
-                                text = { Text("重置为服务器当前配置") },
-                                leadingIcon = { Icon(Icons.Default.Restore, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    configViewModel.resetDraftToOriginal()
-                                },
-                                enabled = original != null && !isUpdating
-                            )
-                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -233,10 +206,7 @@ fun ServerConfigScreen(
                             onClick = {
                                 val err = configViewModel.validateBeforeConfirm()
                                 if (err != null) {
-                                    scope.launch {
-                                        snackbarHostState.currentSnackbarData?.dismiss()
-                                        snackbarHostState.showSnackbar(err)
-                                    }
+                                    appToast.show(err, AppToastType.ERROR)
                                 } else {
                                     showConfirmDialog = true
                                 }
@@ -375,114 +345,89 @@ fun ServerConfigScreen(
                         onRemove = configViewModel::removeMapAt
                     )
 
-                    Text(
-                        text = "自定义配置（点击各栏目展开）",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                    )
+                    val hasPassword = cur.password.isNotEmpty()
+                    val hasCustomChanges = hasPassword || cur.customSettings.hasCustomModifications()
+                    val warningAccent = customWarningAccent()
+                    val warningContainer = customWarningContainer()
 
-                    // ═══════ 3. 兵种（5 个可见 Checkbox，5~9 隐藏保留）═══════
-                    CollapsibleRuleCard(
-                        title = "兵种",
-                        subtitle = "${cur.customSettings.enabledCount(RuleToggleGroup.KITS)} / ${CustomGameSettingsCatalog.VISIBLE_KITS.size} 启用",
-                        expanded = kitsExpanded,
-                        onToggle = { kitsExpanded = !kitsExpanded }
+                    // ═══════ 自定义配置标题行 + 恢复默认主按钮 ═══════
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, start = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CheckboxGrid(
-                            options = CustomGameSettingsCatalog.VISIBLE_KITS,
-                            settings = cur.customSettings,
-                            group = RuleToggleGroup.KITS,
-                            onToggle = { key, on -> configViewModel.toggleRule(RuleToggleGroup.KITS, key, on) }
+                        Text(
+                            text = "自定义配置",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-
-                    // ═══════ 4. 载具（2 个 Toggle）═══════
-                    CollapsibleRuleCard(
-                        title = "载具",
-                        subtitle = buildVehicleSubtitle(cur.customSettings),
-                        expanded = vehiclesExpanded,
-                        onToggle = { vehiclesExpanded = !vehiclesExpanded }
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CustomGameSettingsCatalog.VEHICLES.forEach { opt ->
-                                val checked = cur.customSettings.isEnabled(RuleToggleGroup.VEHICLES, opt.key)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .clickable { configViewModel.toggleRule(RuleToggleGroup.VEHICLES, opt.key, !checked) }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(opt.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Switch(
-                                        checked = checked,
-                                        onCheckedChange = { configViewModel.toggleRule(RuleToggleGroup.VEHICLES, opt.key, it) }
-                                    )
-                                }
-                            }
+                        Button(
+                            onClick = { configViewModel.resetToOfficialDefaults() },
+                            enabled = hasCustomChanges && !isUpdating,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Restore,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "恢复默认",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
-                    // ═══════ 5. 武器类别（10 个 Checkbox，双列）═══════
-                    val rifleEnabled = cur.customSettings.isEnabled(RuleToggleGroup.WEAPON_CLASSES, "SIR")
-                    CollapsibleRuleCard(
-                        title = "武器类别",
-                        subtitle = "${cur.customSettings.enabledCount(RuleToggleGroup.WEAPON_CLASSES)} / ${CustomGameSettingsCatalog.WEAPON_CLASSES.size} 启用 · 制式步枪${if (rifleEnabled) "开启" else "关闭"}",
-                        expanded = weaponsExpanded,
-                        onToggle = { weaponsExpanded = !weaponsExpanded }
+                    // 偏离默认配置时的「自订」提示条（含密码与全部自定义规则）
+                    AnimatedVisibility(
+                        visible = hasCustomChanges,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
                     ) {
-                        CheckboxGrid(
-                            options = CustomGameSettingsCatalog.WEAPON_CLASSES,
-                            settings = cur.customSettings,
-                            group = RuleToggleGroup.WEAPON_CLASSES,
-                            onToggle = { key, on -> configViewModel.toggleRule(RuleToggleGroup.WEAPON_CLASSES, key, on) }
-                        )
-                    }
-
-                    // ═══════ 6. 杂项规则（21 项，双列紧凑 Toggle 网格，纯中文）═══════
-                    CollapsibleRuleCard(
-                        title = "杂项规则",
-                        subtitle = "${cur.customSettings.enabledCount(RuleToggleGroup.MISC)} / ${CustomGameSettingsCatalog.MISC.size} 启用",
-                        expanded = miscExpanded,
-                        onToggle = { miscExpanded = !miscExpanded }
-                    ) {
-                        MiscToggleGrid(
-                            options = CustomGameSettingsCatalog.MISC,
-                            settings = cur.customSettings,
-                            onToggle = { key, on -> configViewModel.toggleRule(RuleToggleGroup.MISC, key, on) }
-                        )
-                    }
-
-                    // ═══════ 7. 比例档位（5 组离散刻度滑块，纯中文，无内部键名）═══════
-                    CollapsibleRuleCard(
-                        title = "比例档位",
-                        subtitle = buildScaleSummary(cur.customSettings),
-                        expanded = scalesExpanded,
-                        onToggle = { scalesExpanded = !scalesExpanded }
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            CustomGameSettingsCatalog.SCALE_GROUPS.forEach { group ->
-                                ScaleSliderRow(
-                                    group = group,
-                                    selectedIndex = cur.customSettings.selectedScaleIndex(group),
-                                    onSelectIndex = { idx ->
-                                        configViewModel.selectScale(group, group.options[idx].key)
-                                    }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = warningContainer,
+                            border = BorderStroke(1.dp, warningAccent.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = warningAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "自定义配置已修改，服务器类型将变为「自订」",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = warningAccent
                                 )
                             }
                         }
                     }
 
-                    // ═══════ 8. 服务器密码（置于自定义配置内）═══════
+                    // ═══════ 3. 服务器密码（置于自定义配置第一栏，避免输入法遮挡）═══════
                     var showPassword by remember { mutableStateOf(false) }
                     CollapsibleRuleCard(
                         title = "服务器密码",
-                        subtitle = if (cur.password.isBlank()) "未设置（公开服）" else "已设置密码",
+                        subtitle = if (hasPassword) "已设置密码" else "默认",
+                        isModified = hasPassword,
                         expanded = passwordExpanded,
                         onToggle = { passwordExpanded = !passwordExpanded }
                     ) {
@@ -492,6 +437,14 @@ fun ServerConfigScreen(
                             placeholder = { Text("留空即无密码") },
                             singleLine = true,
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            colors = if (hasPassword) {
+                                OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = warningAccent,
+                                    unfocusedBorderColor = warningAccent.copy(alpha = 0.7f)
+                                )
+                            } else {
+                                OutlinedTextFieldDefaults.colors()
+                            },
                             trailingIcon = {
                                 Row {
                                     IconButton(onClick = { showPassword = !showPassword }) {
@@ -510,6 +463,122 @@ fun ServerConfigScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    // ═══════ 4. 兵种（5 个可见 Checkbox，5~9 隐藏保留）═══════
+                    val kitsDiffs = cur.customSettings.diffLabels(RuleToggleGroup.KITS)
+                    CollapsibleRuleCard(
+                        title = "兵种",
+                        subtitle = formatDiffSubtitle(kitsDiffs),
+                        isModified = kitsDiffs.isNotEmpty(),
+                        expanded = kitsExpanded,
+                        onToggle = { kitsExpanded = !kitsExpanded }
+                    ) {
+                        CheckboxGrid(
+                            options = CustomGameSettingsCatalog.VISIBLE_KITS,
+                            settings = cur.customSettings,
+                            group = RuleToggleGroup.KITS,
+                            onToggle = { key, on -> configViewModel.toggleRule(RuleToggleGroup.KITS, key, on) }
+                        )
+                    }
+
+                    // ═══════ 5. 载具（2 个 Toggle）═══════
+                    val vehiclesDiffs = cur.customSettings.diffLabels(RuleToggleGroup.VEHICLES)
+                    CollapsibleRuleCard(
+                        title = "载具",
+                        subtitle = formatDiffSubtitle(vehiclesDiffs),
+                        isModified = vehiclesDiffs.isNotEmpty(),
+                        expanded = vehiclesExpanded,
+                        onToggle = { vehiclesExpanded = !vehiclesExpanded }
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CustomGameSettingsCatalog.VEHICLES.forEach { opt ->
+                                val checked = cur.customSettings.isEnabled(RuleToggleGroup.VEHICLES, opt.key)
+                                val modified = cur.customSettings.isModifiedFromDefault(RuleToggleGroup.VEHICLES, opt.key)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (modified) warningContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = if (modified) BorderStroke(1.dp, warningAccent.copy(alpha = 0.65f)) else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { configViewModel.toggleRule(RuleToggleGroup.VEHICLES, opt.key, !checked) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = opt.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (modified) warningAccent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Switch(
+                                            checked = checked,
+                                            onCheckedChange = { configViewModel.toggleRule(RuleToggleGroup.VEHICLES, opt.key, it) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ═══════ 6. 武器类别（10 个 Checkbox，双列）═══════
+                    val weaponDiffs = cur.customSettings.diffLabels(RuleToggleGroup.WEAPON_CLASSES)
+                    CollapsibleRuleCard(
+                        title = "武器类别",
+                        subtitle = formatDiffSubtitle(weaponDiffs),
+                        isModified = weaponDiffs.isNotEmpty(),
+                        expanded = weaponsExpanded,
+                        onToggle = { weaponsExpanded = !weaponsExpanded }
+                    ) {
+                        CheckboxGrid(
+                            options = CustomGameSettingsCatalog.WEAPON_CLASSES,
+                            settings = cur.customSettings,
+                            group = RuleToggleGroup.WEAPON_CLASSES,
+                            onToggle = { key, on -> configViewModel.toggleRule(RuleToggleGroup.WEAPON_CLASSES, key, on) }
+                        )
+                    }
+
+                    // ═══════ 7. 杂项规则（21 项，双列紧凑 Toggle 网格，纯中文）═══════
+                    val miscDiffs = cur.customSettings.diffLabels(RuleToggleGroup.MISC)
+                    CollapsibleRuleCard(
+                        title = "杂项规则",
+                        subtitle = formatDiffSubtitle(miscDiffs),
+                        isModified = miscDiffs.isNotEmpty(),
+                        expanded = miscExpanded,
+                        onToggle = { miscExpanded = !miscExpanded }
+                    ) {
+                        MiscToggleGrid(
+                            options = CustomGameSettingsCatalog.MISC,
+                            settings = cur.customSettings,
+                            onToggle = { key, on -> configViewModel.toggleRule(RuleToggleGroup.MISC, key, on) }
+                        )
+                    }
+
+                    // ═══════ 8. 比例档位（5 组离散刻度滑块，纯中文，无内部键名）═══════
+                    val scaleDiffs = cur.customSettings.scaleDiffLabels()
+                    CollapsibleRuleCard(
+                        title = "比例档位",
+                        subtitle = formatDiffSubtitle(scaleDiffs),
+                        isModified = scaleDiffs.isNotEmpty(),
+                        expanded = scalesExpanded,
+                        onToggle = { scalesExpanded = !scalesExpanded }
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            CustomGameSettingsCatalog.SCALE_GROUPS.forEach { group ->
+                                ScaleSliderRow(
+                                    group = group,
+                                    selectedIndex = cur.customSettings.selectedScaleIndex(group),
+                                    isModified = cur.customSettings.isScaleModifiedFromDefault(group),
+                                    onSelectIndex = { idx ->
+                                        configViewModel.selectScale(group, group.options[idx].key)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -948,10 +1017,12 @@ private fun CascadingMapModePicker(
 private fun CollapsibleRuleCard(
     title: String,
     subtitle: String,
+    isModified: Boolean = false,
     expanded: Boolean,
     onToggle: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val warningAccent = customWarningAccent()
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -966,7 +1037,7 @@ private fun CollapsibleRuleCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
@@ -976,8 +1047,8 @@ private fun CollapsibleRuleCard(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        color = if (isModified) warningAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1018,6 +1089,8 @@ private fun CheckboxGrid(
     group: RuleToggleGroup,
     onToggle: (String, Boolean) -> Unit
 ) {
+    val warningAccent = customWarningAccent()
+    val warningContainer = customWarningContainer()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.chunked(2).forEach { pair ->
             Row(
@@ -1026,10 +1099,15 @@ private fun CheckboxGrid(
             ) {
                 pair.forEach { opt ->
                     val checked = settings.isEnabled(group, opt.key)
+                    val modified = settings.isModifiedFromDefault(group, opt.key)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (checked) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = when {
+                            modified -> warningContainer
+                            checked -> MaterialTheme.colorScheme.primaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = if (modified) BorderStroke(1.dp, warningAccent.copy(alpha = 0.65f)) else null,
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
@@ -1048,8 +1126,12 @@ private fun CheckboxGrid(
                             Text(
                                 text = opt.label,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (checked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (checked || modified) FontWeight.SemiBold else FontWeight.Normal,
+                                color = when {
+                                    modified -> warningAccent
+                                    checked -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1069,6 +1151,8 @@ private fun MiscToggleGrid(
     settings: CustomGameSettings,
     onToggle: (String, Boolean) -> Unit
 ) {
+    val warningAccent = customWarningAccent()
+    val warningContainer = customWarningContainer()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         options.chunked(2).forEach { pair ->
             Row(
@@ -1077,9 +1161,11 @@ private fun MiscToggleGrid(
             ) {
                 pair.forEach { opt ->
                     val checked = settings.isEnabled(RuleToggleGroup.MISC, opt.key)
+                    val modified = settings.isModifiedFromDefault(RuleToggleGroup.MISC, opt.key)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (modified) warningContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = if (modified) BorderStroke(1.dp, warningAccent.copy(alpha = 0.65f)) else null,
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
@@ -1096,8 +1182,8 @@ private fun MiscToggleGrid(
                             Text(
                                 text = opt.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (modified) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (modified) warningAccent else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1149,10 +1235,13 @@ private fun CompactToggleSwitch(checked: Boolean) {
 private fun ScaleSliderRow(
     group: ScaleGroupDef,
     selectedIndex: Int,
+    isModified: Boolean,
     onSelectIndex: (Int) -> Unit
 ) {
     val maxIdx = group.options.lastIndex
     val curLabel = group.options.getOrNull(selectedIndex)?.label.orEmpty()
+    val warningAccent = customWarningAccent()
+    val warningContainer = customWarningContainer()
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
@@ -1164,17 +1253,18 @@ private fun ScaleSliderRow(
                 text = group.title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = if (isModified) warningAccent else MaterialTheme.colorScheme.onSurface
             )
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
+                color = if (isModified) warningContainer else MaterialTheme.colorScheme.primaryContainer,
+                border = if (isModified) BorderStroke(1.dp, warningAccent.copy(alpha = 0.7f)) else null
             ) {
                 Text(
                     text = curLabel,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = if (isModified) warningAccent else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
@@ -1187,6 +1277,14 @@ private fun ScaleSliderRow(
             },
             valueRange = 0f..maxIdx.toFloat(),
             steps = (maxIdx - 1).coerceAtLeast(0),
+            colors = if (isModified) {
+                SliderDefaults.colors(
+                    thumbColor = warningAccent,
+                    activeTrackColor = warningAccent
+                )
+            } else {
+                SliderDefaults.colors()
+            },
             modifier = Modifier.fillMaxWidth()
         )
         Row(
@@ -1199,34 +1297,24 @@ private fun ScaleSliderRow(
                     text = opt.label,
                     fontSize = 10.sp,
                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isCurrent && isModified -> warningAccent
+                        isCurrent -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         }
     }
 }
 
-private fun buildVehicleSubtitle(settings: CustomGameSettings): String {
-    val land = settings.isEnabled(RuleToggleGroup.VEHICLES, "L")
-    val air = settings.isEnabled(RuleToggleGroup.VEHICLES, "A")
-    return when {
-        land && air -> "地面载具 · 空中载具"
-        land -> "仅地面载具"
-        air -> "仅空中载具"
-        else -> "全部禁用"
-    }
-}
+private fun formatDiffSubtitle(diffs: List<String>): String =
+    if (diffs.isEmpty()) "默认" else diffs.joinToString(" · ")
 
-private fun buildScaleSummary(settings: CustomGameSettings): String {
-    val dmg = CustomGameSettingsCatalog.SCALE_GROUPS[0].let { g ->
-        g.options[settings.selectedScaleIndex(g)].label
-    }
-    val rt = CustomGameSettingsCatalog.SCALE_GROUPS[1].let { g ->
-        val raw = g.options[settings.selectedScaleIndex(g)].label
-        if (raw.startsWith("0%")) "不限时" else raw
-    }
-    val tc = CustomGameSettingsCatalog.SCALE_GROUPS[3].let { g ->
-        g.options[settings.selectedScaleIndex(g)].label
-    }
-    return "伤害 $dmg · 时限 $rt · 兵力 $tc"
-}
+@Composable
+private fun customWarningAccent(): Color =
+    if (isSystemInDarkTheme()) Color(0xFFF5C451) else Color(0xFF9A6700)
+
+@Composable
+private fun customWarningContainer(): Color =
+    if (isSystemInDarkTheme()) Color(0xFF2B2210) else Color(0xFFFFF8E1)

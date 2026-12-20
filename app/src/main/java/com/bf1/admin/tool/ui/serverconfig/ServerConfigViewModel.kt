@@ -136,11 +136,14 @@ class ServerConfigViewModel(application: Application) : AndroidViewModel(applica
         _draft.value = cur.copy(customSettings = cur.customSettings.withScaleSelected(group, optionKey))
     }
 
-    /** 恢复官方默认规则（仅重置自定义规则，不动名称/简介/图池/密码）。 */
+    /** 恢复官方默认配置（重置全部自定义规则并清空密码，不动名称/简介/图池）。 */
     fun resetToOfficialDefaults() {
         val cur = _draft.value ?: return
-        _draft.value = cur.copy(customSettings = CustomGameSettings.officialDefault())
-        viewModelScope.launch { _message.emit("已恢复官方默认规则（尚未提交）") }
+        _draft.value = cur.copy(
+            password = "",
+            customSettings = CustomGameSettings.officialDefault()
+        )
+        viewModelScope.launch { _message.emit("已恢复默认配置（尚未提交）") }
     }
 
     /** 重置为服务器当前配置（撤销全部未保存改动）。 */
